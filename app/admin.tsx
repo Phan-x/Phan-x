@@ -9,7 +9,7 @@ import { notify } from "@/lib/_core/native-alert";
 import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/hooks/use-auth";
 
-const TABS = ["نظرة عامة", "المستخدمون", "الإيداعات", "السحوبات", "الإشعارات", "المزرعة"] as const;
+const TABS = ["نظرة عامة", "المستخدمون", "الإيداعات", "السحوبات", "الإشعارات"] as const;
 type Tab = (typeof TABS)[number];
 
 const LEVEL_COLORS = [CWAAX.green, CWAAX.gold, CWAAX.purple];
@@ -173,20 +173,6 @@ export default function AdminScreen() {
   const adminNotifications = trpc.admin.listNotifications.useQuery(undefined, {
     enabled: isAdmin && tab === "الإشعارات",
   });
-
-  const farmOverview = trpc.admin.farmOverview.useQuery(undefined, {
-    enabled: isAdmin && tab === "المزرعة",
-  });
-  const updateFarmType = trpc.admin.updateFarmAnimalType.useMutation({
-    onSuccess: () => {
-      utils.admin.farmOverview.invalidate();
-      notify("تم الحفظ", "تم تحديث بيانات الحيوان بنجاح.");
-    },
-    onError: (e: any) => notify("تعذر الحفظ", e.message),
-  });
-  const [editingFarmType, setEditingFarmType] = useState<number | null>(null);
-  const [editPrice, setEditPrice] = useState("");
-  const [editRate, setEditRate] = useState("");
 
   const deleteNotification = trpc.admin.deleteNotification.useMutation({
     onSuccess: () => {
@@ -502,90 +488,6 @@ export default function AdminScreen() {
                 ))
               ) : (
                 <Text style={styles.empty}>لا توجد إشعارات.</Text>
-              )}
-            </Card>
-          </>
-        ) : tab === "المزرعة" ? (
-          <>
-            <View style={styles.grid}>
-              <Metric icon="pets" label="عدد الحيوانات المملوكة" value={String(farmOverview.data?.totals.animalsCount ?? 0)} />
-              <Metric icon="payments" label="إجمالي الإنفاق على الشراء" value={fmt(farmOverview.data?.totals.totalSpent)} tone={CWAAX.gold} />
-              <Metric icon="agriculture" label="إجمالي ما جُمع من إنتاج" value={fmt(farmOverview.data?.totals.totalCollected)} tone={CWAAX.green} wide />
-            </View>
-
-            <Text style={styles.section}>أنواع الحيوانات (تعديل السعر والنسبة والتفعيل)</Text>
-            <Card>
-              {farmOverview.isLoading ? (
-                <ActivityIndicator color={CWAAX.green} style={{ marginVertical: 20 }} />
-              ) : (farmOverview.data?.types ?? []).length ? (
-                (farmOverview.data!.types as any[]).map((t) => {
-                  const isEditing = editingFarmType === t.id;
-                  return (
-                    <View key={t.id} style={styles.farmTypeRow}>
-                      <View style={styles.farmTypeHeader}>
-                        <Text style={styles.farmTypeName}>{t.name}</Text>
-                        <Pressable
-                          onPress={() =>
-                            updateFarmType.mutate({ typeId: t.id, active: !t.active })
-                          }
-                          style={[styles.farmActivePill, { backgroundColor: t.active ? CWAAX.greenSoft : "#FBE9E8" }]}
-                        >
-                          <Text style={{ color: t.active ? CWAAX.green : CWAAX.red, fontSize: 10, fontWeight: "800" }}>
-                            {t.active ? "مُفعّل" : "مُعطّل"}
-                          </Text>
-                        </Pressable>
-                      </View>
-
-                      {isEditing ? (
-                        <View style={styles.farmEditRow}>
-                          <TextInput
-                            value={editPrice}
-                            onChangeText={setEditPrice}
-                            keyboardType="decimal-pad"
-                            placeholder="السعر"
-                            style={styles.farmEditInput}
-                          />
-                          <TextInput
-                            value={editRate}
-                            onChangeText={setEditRate}
-                            keyboardType="decimal-pad"
-                            placeholder="النسبة اليومية (مثال 0.035)"
-                            style={styles.farmEditInput}
-                          />
-                          <Pressable
-                            onPress={() => {
-                              const price = Number(editPrice);
-                              const dailyRate = Number(editRate);
-                              if (!Number.isFinite(price) || price <= 0) { notify("قيمة غير صالحة", "أدخل سعراً صحيحاً."); return; }
-                              if (!Number.isFinite(dailyRate) || dailyRate <= 0 || dailyRate > 1) { notify("قيمة غير صالحة", "أدخل نسبة يومية بين 0 و1."); return; }
-                              updateFarmType.mutate({ typeId: t.id, price, dailyRate });
-                              setEditingFarmType(null);
-                            }}
-                            style={styles.farmSaveBtn}
-                          >
-                            <MaterialIcons name="check" size={16} color={CWAAX.white} />
-                          </Pressable>
-                        </View>
-                      ) : (
-                        <Pressable
-                          onPress={() => {
-                            setEditingFarmType(t.id);
-                            setEditPrice(String(Number(t.price)));
-                            setEditRate(String(Number(t.dailyRate)));
-                          }}
-                          style={styles.farmTypeMetaRow}
-                        >
-                          <Text style={styles.farmTypeMeta}>
-                            السعر: {Number(t.price).toFixed(2)} USDT · النسبة اليومية: {(Number(t.dailyRate) * 100).toFixed(2)}% · الربح: {(Number(t.price) * Number(t.dailyRate)).toFixed(3)} USDT/يوم
-                          </Text>
-                          <MaterialIcons name="edit" size={16} color={CWAAX.muted} />
-                        </Pressable>
-                      )}
-                    </View>
-                  );
-                })
-              ) : (
-                <Text style={styles.empty}>لا توجد أنواع حيوانات.</Text>
               )}
             </Card>
           </>
@@ -2023,13 +1925,4 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  farmTypeRow: { paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: CWAAX.line },
-  farmTypeHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  farmTypeName: { color: CWAAX.ink, fontSize: 13, fontWeight: "800" },
-  farmActivePill: { borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4 },
-  farmTypeMetaRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: 6 },
-  farmTypeMeta: { color: CWAAX.muted, fontSize: 10.5, flex: 1, textAlign: "right" },
-  farmEditRow: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 8 },
-  farmEditInput: { flex: 1, height: 38, borderRadius: 10, borderWidth: 1, borderColor: CWAAX.line, paddingHorizontal: 10, fontSize: 12, color: CWAAX.ink, backgroundColor: CWAAX.surface },
-  farmSaveBtn: { width: 38, height: 38, borderRadius: 10, backgroundColor: CWAAX.green, alignItems: "center", justifyContent: "center" },
 });
