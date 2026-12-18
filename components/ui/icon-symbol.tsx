@@ -17,6 +17,8 @@ const MAPPING = {
   "house.fill": "home",
   "wallet.fill": "account-balance-wallet",
   "chart.bar.fill": "show-chart",
+  "leaf.fill": "eco",
+  "cart.fill": "storefront",
   "message.fill": "chat-bubble-outline",
   "sparkles": "auto-awesome",
   "person.crop.circle": "account-circle",
