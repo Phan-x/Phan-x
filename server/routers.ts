@@ -138,6 +138,12 @@ export const appRouter = router({
       return { success: true } as const;
     }),
   }),
+  farm: router({
+    overview: protectedProcedure.query(({ ctx }) => db.getFarmOverview(ctx.user.id)),
+    fund: protectedProcedure.input(z.object({ amount: z.number().positive().finite().max(1000000) })).mutation(({ ctx, input }) => db.fundFarmWallet(ctx.user.id, input.amount)),
+    buyAnimal: protectedProcedure.input(z.object({ animalKey: z.string().min(1).max(40) })).mutation(({ ctx, input }) => db.buyFarmAnimal(ctx.user.id, input.animalKey)),
+    claim: protectedProcedure.input(z.object({ animalId: z.number().int().positive() })).mutation(({ ctx, input }) => db.claimFarmAnimal(ctx.user.id, input.animalId)),
+  }),
   trade: router({
     contracts: protectedProcedure.query(({ ctx }) => db.listTradeContracts(ctx.user.id)),
     startContract: protectedProcedure.input(z.object({ amount: z.number().finite().positive().min(50) })).mutation(({ ctx, input }) => db.startTradeContract({ userId: ctx.user.id, amount: input.amount })),
@@ -145,15 +151,6 @@ export const appRouter = router({
       const result = await db.processDueTradePayouts(new Date(), { userId: ctx.user.id });
       return result;
     }),
-  }),
-  farm: router({
-    types: publicProcedure.query(() => db.listFarmAnimalTypes({ activeOnly: true })),
-    myAnimals: protectedProcedure.query(({ ctx }) => db.listMyFarmAnimals(ctx.user.id)),
-    summary: protectedProcedure.query(({ ctx }) => db.getFarmSummary(ctx.user.id)),
-    collections: protectedProcedure.query(({ ctx }) => db.listFarmCollections(ctx.user.id)),
-    buyAnimal: protectedProcedure.input(z.object({ typeId: z.number().int().positive() })).mutation(({ ctx, input }) => db.buyFarmAnimal({ userId: ctx.user.id, typeId: input.typeId })),
-    collect: protectedProcedure.input(z.object({ animalId: z.number().int().positive() })).mutation(({ ctx, input }) => db.collectFarmAnimal({ userId: ctx.user.id, animalId: input.animalId })),
-    collectAll: protectedProcedure.mutation(({ ctx }) => db.collectAllReadyFarmAnimals(ctx.user.id)),
   }),
   wallet: router({
     balances: protectedProcedure.query(({ ctx }) => db.getWalletBalances(ctx.user.id)),
@@ -223,15 +220,6 @@ export const appRouter = router({
     sendNotification: adminProcedure.input(z.object({ userId: z.number().int().positive().nullable(), title: z.string().trim().min(1).max(160), message: z.string().trim().min(1).max(2000) })).mutation(({ ctx, input }) => db.sendNotification({ ...input, sentBy: ctx.user.id })),
     listNotifications: adminProcedure.query(() => db.listAllNotifications()),
     deleteNotification: adminProcedure.input(z.object({ notificationId: z.number().int().positive() })).mutation(({ ctx, input }) => db.deleteNotification(input.notificationId, ctx.user.id)),
-    farmOverview: adminProcedure.query(() => db.getAdminFarmOverview()),
-    updateFarmAnimalType: adminProcedure.input(z.object({
-      typeId: z.number().int().positive(),
-      price: z.number().positive().finite().optional(),
-      dailyRate: z.number().positive().max(1).optional(),
-      productionHours: z.number().int().min(1).max(168).optional(),
-      active: z.boolean().optional(),
-    })).mutation(({ input }) => db.updateFarmAnimalType(input.typeId, input)),
-    userFarmAnimals: adminProcedure.input(z.object({ userId: z.number().int().positive() })).query(({ input }) => db.getUserFarmAnimals(input.userId)),
   }),
   notifications: router({
     list: protectedProcedure.query(({ ctx }) => db.listNotificationsForUser(ctx.user.id)),
