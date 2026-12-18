@@ -478,103 +478,35 @@ export type NotificationRead =
   typeof notificationReads.$inferSelect;
 
 /* =========================
-   FARM — ANIMAL TYPES (catalog, admin-editable)
+   FARM GAME
 ========================= */
+export const farmBalances = pgTable("farm_balances", {
+  id: serial("id").primaryKey(),
+  userId: integer("userId").notNull().unique(),
+  amount: numeric("amount", { precision: 24, scale: 8 }).default("0").notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().notNull(),
+});
 
-export const farmAnimalTypes = pgTable(
-  "farm_animal_types",
-  {
-    id: serial("id").primaryKey(),
+export const farmAnimals = pgTable("farm_animals", {
+  id: serial("id").primaryKey(),
+  userId: integer("userId").notNull(),
+  animalKey: varchar("animalKey", { length: 40 }).notNull(),
+  animalName: varchar("animalName", { length: 80 }).notNull(),
+  purchasePrice: numeric("purchasePrice", { precision: 24, scale: 8 }).notNull(),
+  dailyRate: numeric("dailyRate", { precision: 8, scale: 6 }).default("0.035").notNull(),
+  dailyReward: numeric("dailyReward", { precision: 24, scale: 8 }).notNull(),
+  purchasedAt: timestamp("purchasedAt").defaultNow().notNull(),
+  nextProductionAt: timestamp("nextProductionAt").notNull(),
+  lastClaimedAt: timestamp("lastClaimedAt"),
+  status: varchar("status", { length: 16 }).default("active").notNull(),
+});
 
-    // مفتاح ثابت يُستخدم داخل الكود (لا يتغيّر حتى لو تغيّر الاسم المعروض)
-    key: varchar("key", { length: 40 }).notNull().unique(),
-
-    // الاسم المعروض للمستخدم، مثل "الدجاجة الأولى"
-    name: varchar("name", { length: 80 }).notNull(),
-
-    // فئة الحيوان: chicken | sheep | goat | bee | cow | pig
-    category: varchar("category", { length: 24 }).notNull(),
-
-    // اسم المنتج الذي ينتجه هذا الحيوان، مثل "بيضة" أو "حليب"
-    productName: varchar("productName", { length: 40 }).notNull(),
-
-    price: numeric("price", { precision: 24, scale: 8 }).notNull(),
-
-    // النسبة اليومية (0.035 = 3.5%)، قابلة للتعديل من لوحة الإدارة لكل نوع
-    dailyRate: numeric("dailyRate", { precision: 8, scale: 6 })
-      .default("0.035000")
-      .notNull(),
-
-    // مدة الإنتاج بالساعات (افتراضياً 24 ساعة)
-    productionHours: integer("productionHours").default(24).notNull(),
-
-    active: boolean("active").default(true).notNull(),
-
-    sortOrder: integer("sortOrder").default(0).notNull(),
-
-    createdAt: timestamp("createdAt").defaultNow().notNull(),
-    updatedAt: timestamp("updatedAt").defaultNow().notNull(),
-  },
-);
-
-export type FarmAnimalType = typeof farmAnimalTypes.$inferSelect;
-
-/* =========================
-   FARM — OWNED ANIMALS (per-instance, each with its own timer)
-========================= */
-
-export const farmAnimals = pgTable(
-  "farm_animals",
-  {
-    id: serial("id").primaryKey(),
-
-    userId: integer("userId").notNull(),
-
-    typeId: integer("typeId").notNull(),
-
-    // لقطة من سعر الشراء والنسبة وقت الشراء، حتى لا يتأثر حيوان مملوك
-    // بتعديل الإدارة لسعر/نسبة النوع لاحقاً.
-    purchasePrice: numeric("purchasePrice", { precision: 24, scale: 8 }).notNull(),
-    dailyRate: numeric("dailyRate", { precision: 8, scale: 6 }).notNull(),
-    productionHours: integer("productionHours").default(24).notNull(),
-
-    purchasedAt: timestamp("purchasedAt").defaultNow().notNull(),
-
-    // متى يصبح المنتج التالي جاهزاً للجمع (محسوبة من السيرفر دائماً)
-    nextProductAt: timestamp("nextProductAt").notNull(),
-
-    status: varchar("status", { length: 16 }).default("active").notNull(),
-
-    createdAt: timestamp("createdAt").defaultNow().notNull(),
-    updatedAt: timestamp("updatedAt").defaultNow().notNull(),
-  },
-  (table) => ({
-    userIdx: index("farm_animals_user_idx").on(table.userId),
-    dueIdx: index("farm_animals_due_idx").on(table.userId, table.nextProductAt),
-  }),
-);
-
-export type FarmAnimal = typeof farmAnimals.$inferSelect;
-
-/* =========================
-   FARM — COLLECTION LOG (one row per harvested product, credited to wallet)
-========================= */
-
-export const farmCollections = pgTable(
-  "farm_collections",
-  {
-    id: serial("id").primaryKey(),
-
-    animalId: integer("animalId").notNull(),
-    userId: integer("userId").notNull(),
-    typeId: integer("typeId").notNull(),
-
-    productName: varchar("productName", { length: 40 }).notNull(),
-    amount: numeric("amount", { precision: 24, scale: 8 }).notNull(),
-    currency: varchar("currency", { length: 16 }).default("USDT").notNull(),
-
-    collectedAt: timestamp("collectedAt").defaultNow().notNull(),
-  },
-);
-
-export type FarmCollection = typeof farmCollections.$inferSelect;
+export const farmLedger = pgTable("farm_ledger", {
+  id: serial("id").primaryKey(),
+  userId: integer("userId").notNull(),
+  animalId: integer("animalId"),
+  kind: varchar("kind", { length: 32 }).notNull(),
+  amount: numeric("amount", { precision: 24, scale: 8 }).notNull(),
+  description: text("description"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
