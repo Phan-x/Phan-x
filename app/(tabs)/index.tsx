@@ -9,7 +9,6 @@ import type { CurrencyCode } from "@/lib/_core/preferences";
 import * as Preferences from "@/lib/_core/preferences";
 import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/hooks/use-auth";
-import { useLiveMarkets } from "@/hooks/use-live-markets";
 
 // ألوان التصميم: أسود + أصفر (حسب المرجع)
 const C = {
@@ -30,20 +29,13 @@ type IconName = keyof typeof MaterialIcons.glyphMap;
 const GRID: { label: string; icon: IconName; route: string }[] = [
   { label: "سحب", icon: "north-east", route: "/send" },
   { label: "تحديث", icon: "sync", route: "refresh" },
-  { label: "شراء / بيع", icon: "swap-horiz", route: "/trade" },
-  { label: "استثمار", icon: "show-chart", route: "/trade" },
+  { label: "المزرعة", icon: "agriculture", route: "/trade" },
+  { label: "المتجر", icon: "storefront", route: "/predict" },
   { label: "المعاملات", icon: "receipt-long", route: "/transactions" },
   { label: "إحالة", icon: "person-add-alt-1", route: "/referral" },
   { label: "الأمان", icon: "security", route: "/settings" },
   { label: "أكثر", icon: "apps", route: "/menu" },
 ];
-
-const TABS = [
-  { key: "hot", label: "رائجة" },
-  { key: "gainers", label: "الرابحون" },
-  { key: "losers", label: "الخاسرون" },
-] as const;
-type TabKey = (typeof TABS)[number]["key"];
 
 // رسم زخرفي (غير مرتبط ببيانات حقيقية)
 const SPARK = "0,46 8,40 14,44 20,30 26,36 32,24 38,32 44,18 50,26 56,14 62,22 70,10 78,16 86,4";
@@ -53,13 +45,10 @@ export default function HomeScreen() {
   const [hidden, setHidden] = useState(false);
   const { user } = useAuth();
   const balances = trpc.wallet.balances.useQuery(undefined, { enabled: !!user });
-  const markets = useLiveMarkets();
-  const contracts = trpc.trade.contracts.useQuery(undefined, { enabled: !!user });
+  const farmSummary = trpc.farm.summary.useQuery(undefined, { enabled: !!user, refetchInterval: 20000 });
+  const farmAnimals = trpc.farm.myAnimals.useQuery(undefined, { enabled: !!user, refetchInterval: 20000 });
   const available = Number(balances.data?.find((b: any) => b.currency === "USDT")?.amount ?? 0);
-  const lockedAmt: number = (contracts.data || [])
-    .filter((c: any) => c.status === "active")
-    .reduce((sum: number, c: any) => sum + Number(c.principal || 0), 0);
-  const usdt = available + lockedAmt; // الإجمالي = المتاح + المحجوز في العقود
+  const usdt = available;
   const fmt2 = (n: number) => n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const [currency, setCurrency] = useState<CurrencyCode>("USD");
   useFocusEffect(useCallback(() => { Preferences.getCurrency().then(setCurrency); }, []));
@@ -92,7 +81,7 @@ export default function HomeScreen() {
     if (refreshing) return;
     setRefreshing(true);
     try {
-      await Promise.all([balances.refetch(), contracts.refetch(), markets.refetch()]);
+      await Promise.all([balances.refetch(), farmSummary.refetch(), farmAnimals.refetch()]);
       showNotice("تم تحديث البيانات");
     } catch {
       showNotice("تعذر التحديث، حاول مرة أخرى");
@@ -102,16 +91,7 @@ export default function HomeScreen() {
   };
 
   const [query, setQuery] = useState("");
-  const [tab, setTab] = useState<TabKey>("hot");
-
-  const rows = useMemo(() => {
-    let list = [...(markets.data ?? [])];
-    const q = query.trim().toLowerCase();
-    if (q) list = list.filter((c) => `${c.symbol} ${c.name}`.toLowerCase().includes(q));
-    if (tab === "gainers") list = list.filter((c) => c.change24h > 0).sort((a, b) => b.change24h - a.change24h);
-    if (tab === "losers") list = list.filter((c) => c.change24h < 0).sort((a, b) => a.change24h - b.change24h);
-    return list;
-  }, [markets.data, query, tab]);
+  const readyCount = (farmAnimals.data ?? []).filter((a: any) => new Date(a.nextProductAt).getTime() <= Date.now()).length;
 
   return (
     <ScreenContainer className="px-0" edges={["top", "left", "right"]}>
@@ -177,9 +157,6 @@ export default function HomeScreen() {
             </View>
 
             <Text style={styles.subTotal}>{hidden ? "≈ ••••" : `≈ ${total}`}</Text>
-            <Text style={styles.subTotal}>
-              {hidden ? "المتاح ••••  ·  محجوز ••••" : `المتاح ${fmt2(available)}  ·  محجوز في العقود ${fmt2(lockedAmt)}`}
-            </Text>
           </View>
 
           {/* زر الإيداع */}
@@ -211,45 +188,27 @@ export default function HomeScreen() {
             <MaterialIcons name="chevron-left" size={24} color={C.muted} />
           </Pressable>
 
-          {/* الأسواق */}
-          <View style={styles.marketCard}>
-            <View style={styles.tabs}>
-              {TABS.map((t) => (
-                <Pressable key={t.key} onPress={() => setTab(t.key)} hitSlop={6}>
-                  <Text style={[styles.tabText, tab === t.key && styles.tabTextActive]}>{t.label}</Text>
-                </Pressable>
-              ))}
+          {/* نظرة عامة على المزرعة */}
+          <Pressable onPress={() => router.push("/trade")} style={({ pressed }) => [styles.marketCard, pressed && styles.pressed]}>
+            <View style={styles.farmSummaryHeader}>
+              <Text style={styles.farmSummaryTitle}>🌾 مزرعتي</Text>
+              <MaterialIcons name="chevron-left" size={20} color={C.muted} />
             </View>
-
-            {markets.loading ? (
-              <Text style={styles.marketLoading}>جاري تحميل الأسعار...</Text>
-            ) : markets.error ? (
-              <Text style={styles.marketLoading}>{markets.error}</Text>
-            ) : !markets.data || markets.data.length === 0 ? (
-              <Text style={styles.marketLoading}>تعذر تحميل الأسعار حالياً، حاول لاحقاً.</Text>
-            ) : rows.length === 0 ? (
-              <Text style={styles.marketLoading}>لا توجد نتائج مطابقة.</Text>
-            ) : (
-              rows.map((coin) => {
-                const up = coin.change24h >= 0;
-                return (
-                  <Pressable key={coin.id} onPress={() => router.push("/trade")} style={({ pressed }) => [styles.marketRow, pressed && styles.pressed]}>
-                    <Image source={{ uri: coin.image }} style={styles.marketIcon} />
-                    <View style={styles.marketName}>
-                      <Text style={styles.marketSymbol}>{String(coin.symbol).toUpperCase()}USDT</Text>
-                      <Text style={styles.marketMeta} numberOfLines={1}>{coin.name}</Text>
-                    </View>
-                    <Text style={styles.priceText}>{formatAmount(coin.price, currency)}</Text>
-                    <View style={[styles.pill, up ? styles.pillUp : styles.pillDown]}>
-                      <Text style={[styles.pillText, up ? styles.pillTextUp : styles.pillTextDown]}>
-                        {up ? "+" : ""}{coin.change24h.toFixed(2)}%
-                      </Text>
-                    </View>
-                  </Pressable>
-                );
-              })
-            )}
-          </View>
+            <View style={styles.farmSummaryRow}>
+              <View style={styles.farmStat}>
+                <Text style={styles.farmStatValue}>{farmSummary.data?.animalsCount ?? 0}</Text>
+                <Text style={styles.farmStatLabel}>حيوان</Text>
+              </View>
+              <View style={styles.farmStat}>
+                <Text style={[styles.farmStatValue, readyCount > 0 && { color: C.yellow }]}>{readyCount}</Text>
+                <Text style={styles.farmStatLabel}>جاهز للجمع</Text>
+              </View>
+              <View style={styles.farmStat}>
+                <Text style={styles.farmStatValue}>{(farmSummary.data?.totalCollected ?? 0).toFixed(1)}</Text>
+                <Text style={styles.farmStatLabel}>USDT مجموعة</Text>
+              </View>
+            </View>
+          </Pressable>
           <View style={{ height: 24 }} />
         </ScrollView>
 
@@ -321,7 +280,13 @@ const styles = StyleSheet.create({
   promoSub: { color: C.muted, fontSize: 11.5, textAlign: "right" },
   promoTitle: { color: C.text, fontSize: 14, fontWeight: "800", textAlign: "right", marginTop: 4, lineHeight: 20 },
 
-  marketCard: { backgroundColor: C.card, borderRadius: 20, paddingHorizontal: 14, paddingTop: 16, paddingBottom: 6, marginTop: 16 },
+  marketCard: { backgroundColor: C.card, borderRadius: 20, paddingHorizontal: 16, paddingVertical: 16, marginTop: 16 },
+  farmSummaryHeader: { flexDirection: "row-reverse", alignItems: "center", justifyContent: "space-between", marginBottom: 14 },
+  farmSummaryTitle: { color: C.text, fontSize: 15, fontWeight: "900" },
+  farmSummaryRow: { flexDirection: "row-reverse", justifyContent: "space-between" },
+  farmStat: { alignItems: "center", flex: 1 },
+  farmStatValue: { color: C.text, fontSize: 18, fontWeight: "900" },
+  farmStatLabel: { color: C.muted, fontSize: 10.5, marginTop: 4 },
   tabs: { flexDirection: "row", gap: 22, marginBottom: 12 },
   tabText: { color: C.muted, fontSize: 15, fontWeight: "600" },
   tabTextActive: { color: C.text, fontWeight: "900" },
