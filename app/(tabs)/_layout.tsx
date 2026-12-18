@@ -22,9 +22,9 @@ export default function TabLayout() {
     >
       <Tabs.Screen name="messages" options={{ title: "المحادثات", tabBarIcon: ({ color }) => <IconSymbol size={22} name="message.fill" color={color} /> }} />
       <Tabs.Screen name="assets" options={{ title: "الأصول", tabBarIcon: ({ color }) => <IconSymbol size={22} name="wallet.fill" color={color} /> }} />
-      <Tabs.Screen name="trade" options={{ title: "المزرعة", tabBarIcon: ({ color }) => <IconSymbol size={22} name="leaf.fill" color={color} /> }} />
-      <Tabs.Screen name="predict" options={{ title: "المتجر", tabBarIcon: ({ color }) => <IconSymbol size={22} name="cart.fill" color={color} /> }} />
-      <Tabs.Screen name="index" options={{ title: "الرئيسية", tabBarIcon: ({ color }) => <IconSymbol size={22} name="house.fill" color={color} /> }} />
+      <Tabs.Screen name="trade" options={{ title: "تجارة", tabBarIcon: ({ color }) => <IconSymbol size={22} name="chart.bar.fill" color={color} /> }} />
+      <Tabs.Screen name="predict" options={{ title: "توقع", tabBarIcon: ({ color }) => <IconSymbol size={22} name="sparkles" color={color} /> }} />
+      <Tabs.Screen name="index" options={{ title: "المزرعة", tabBarIcon: ({ color }) => <IconSymbol size={22} name="house.fill" color={color} /> }} />
     </Tabs>
   );
 }
