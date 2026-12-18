@@ -138,12 +138,6 @@ export const appRouter = router({
       return { success: true } as const;
     }),
   }),
-  farm: router({
-    overview: protectedProcedure.query(({ ctx }) => db.getFarmOverview(ctx.user.id)),
-    fund: protectedProcedure.input(z.object({ amount: z.number().positive().finite().max(1000000) })).mutation(({ ctx, input }) => db.fundFarmWallet(ctx.user.id, input.amount)),
-    buyAnimal: protectedProcedure.input(z.object({ animalKey: z.string().min(1).max(40) })).mutation(({ ctx, input }) => db.buyFarmAnimal(ctx.user.id, input.animalKey)),
-    claim: protectedProcedure.input(z.object({ animalId: z.number().int().positive() })).mutation(({ ctx, input }) => db.claimFarmAnimal(ctx.user.id, input.animalId)),
-  }),
   trade: router({
     contracts: protectedProcedure.query(({ ctx }) => db.listTradeContracts(ctx.user.id)),
     startContract: protectedProcedure.input(z.object({ amount: z.number().finite().positive().min(50) })).mutation(({ ctx, input }) => db.startTradeContract({ userId: ctx.user.id, amount: input.amount })),
@@ -151,6 +145,12 @@ export const appRouter = router({
       const result = await db.processDueTradePayouts(new Date(), { userId: ctx.user.id });
       return result;
     }),
+  }),
+  farm: router({
+    catalog: protectedProcedure.query(() => db.getFarmCatalog()),
+    state: protectedProcedure.query(({ ctx }) => db.getFarmState(ctx.user.id)),
+    buyAnimal: protectedProcedure.input(z.object({ catalogId: z.number().int().positive() })).mutation(({ ctx, input }) => db.buyFarmAnimal(ctx.user.id, input.catalogId)),
+    collect: protectedProcedure.input(z.object({ productionId: z.number().int().positive() })).mutation(({ ctx, input }) => db.collectFarmProduction(ctx.user.id, input.productionId)),
   }),
   wallet: router({
     balances: protectedProcedure.query(({ ctx }) => db.getWalletBalances(ctx.user.id)),
@@ -188,6 +188,8 @@ export const appRouter = router({
   }),
   admin: router({
     stats: adminProcedure.query(() => db.getAdminStats()),
+    farmOverview: adminProcedure.query(() => db.listFarmAdminOverview()),
+    updateFarmAnimal: adminProcedure.input(z.object({ id: z.number().int().positive(), price: z.string().min(1).max(32), dailyRate: z.string().min(1).max(16), active: z.boolean() })).mutation(({ input }) => db.updateFarmCatalogItem(input)),
     globalWithdrawalLock: adminProcedure.query(async () => ({ until: (await db.getGlobalWithdrawalLock())?.until.toISOString() ?? null })),
     lockAllWithdrawals: adminProcedure.input(z.object({ days: z.number().int().min(1).max(365).default(30) }).optional()).mutation(async ({ input }) => ({ until: (await db.setGlobalWithdrawalLock(input?.days ?? 30)).toISOString() })),
     unlockAllWithdrawals: adminProcedure.mutation(async () => { await db.clearGlobalWithdrawalLock(); return { until: null as string | null }; }),
