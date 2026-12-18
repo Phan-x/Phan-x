@@ -1,102 +1,59 @@
 import { useMemo, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
-import { router } from "expo-router";
+import { Farm3DScene } from "@/components/farm-3d-scene";
+import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
 import { ScreenContainer } from "@/components/screen-container";
 import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/hooks/use-auth";
 
-const COLORS = {
-  bg: "#10251B", panel: "#193829", panel2: "#214833", green: "#8DD36B",
-  greenDark: "#284F35", cream: "#FFF7E5", muted: "#B8CDB8", gold: "#F4C95D",
-  line: "rgba(255,255,255,0.12)",
-};
-
-type Animal = { id: string; name: string; kind: string; price: number; daily: number; emoji: string; tint: string };
-const ANIMALS: Animal[] = [
-  { id: "chicken-50", name: "دجاجة بلدية", kind: "دجاج", price: 50, daily: 1.75, emoji: "🐔", tint: "#F5D99A" },
-  { id: "chicken-75", name: "دجاجة ذهبية", kind: "دجاج", price: 75, daily: 2.625, emoji: "🐓", tint: "#EFCB78" },
-  { id: "sheep-100", name: "غنمة صغيرة", kind: "أغنام", price: 100, daily: 3.5, emoji: "🐑", tint: "#E8E5D8" },
-  { id: "sheep-150", name: "غنمة صوفية", kind: "أغنام", price: 150, daily: 5.25, emoji: "🐑", tint: "#D8E5D5" },
-  { id: "goat-200", name: "ماعز جبلي", kind: "ماعز", price: 200, daily: 7, emoji: "🐐", tint: "#D9C6A4" },
-  { id: "goat-250", name: "ماعز مميز", kind: "ماعز", price: 250, daily: 8.75, emoji: "🐐", tint: "#C9D7C2" },
-  { id: "bee-300", name: "خلية نحل", kind: "نحل", price: 300, daily: 10.5, emoji: "🐝", tint: "#F2D36E" },
-  { id: "bee-450", name: "خلية نحل كبيرة", kind: "نحل", price: 450, daily: 15.75, emoji: "🍯", tint: "#E9B84F" },
-  { id: "cow-600", name: "بقرة حلوب", kind: "أبقار", price: 600, daily: 21, emoji: "🐄", tint: "#E9E8DF" },
-  { id: "cow-1000", name: "بقرة مميزة", kind: "أبقار", price: 1000, daily: 35, emoji: "🐄", tint: "#D9E5E8" },
-  { id: "pig-1500", name: "خنزير صغير", kind: "خنازير", price: 1500, daily: 52.5, emoji: "🐖", tint: "#F0B6B2" },
-  { id: "pig-2000", name: "خنزير مميز", kind: "خنازير", price: 2000, daily: 70, emoji: "🐖", tint: "#E99D9D" },
+const barns = [
+  { key: "chicken", name: "حظيرة الدجاج", icon: "🐔", tint: "#F7D77B", desc: "بيض طازج" },
+  { key: "sheep", name: "حظيرة الأغنام", icon: "🐑", tint: "#DCE8D5", desc: "منتجات الأغنام" },
+  { key: "goat", name: "حظيرة الماعز", icon: "🐐", tint: "#EAD7B8", desc: "حليب الماعز" },
+  { key: "bee", name: "منطقة النحل", icon: "🐝", tint: "#F5D46A", desc: "عسل طبيعي" },
+  { key: "cow", name: "حظيرة الأبقار", icon: "🐄", tint: "#D9E7F5", desc: "حليب الأبقار" },
+  { key: "pig", name: "حظيرة الخنازير", icon: "🐖", tint: "#F4C4C8", desc: "منتجات المزرعة" },
 ];
-
-const money = (value: number) => value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 3 });
-
-export default function FarmHomeScreen() {
+export default function FarmScreen() {
   const { user } = useAuth();
-  const balances = trpc.wallet.balances.useQuery(undefined, { enabled: !!user });
-  const usdt = Number(balances.data?.find((item: any) => item.currency === "USDT")?.amount ?? 0);
-  const [category, setCategory] = useState("الكل");
-  const categories = ["الكل", "دجاج", "أغنام", "ماعز", "نحل", "أبقار", "خنازير"];
-  const visibleAnimals = useMemo(() => category === "الكل" ? ANIMALS : ANIMALS.filter((a) => a.kind === category), [category]);
-
-  return (
-    <ScreenContainer edges={["top", "left", "right"]} className="px-0">
-      <ScrollView style={styles.screen} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        <View style={styles.topBar}>
-          <Pressable onPress={() => router.push("/menu")} style={styles.iconButton}><MaterialIcons name="menu" size={24} color={COLORS.cream} /></Pressable>
-          <View style={styles.brand}><Text style={styles.brandTitle}>مزرعتي</Text><Text style={styles.brandSub}>مرحباً بك في مزرعتك</Text></View>
-          <View style={styles.avatar}><Text style={{ fontSize: 24 }}>👨‍🌾</Text></View>
-        </View>
-
-        <View style={styles.walletCard}>
-          <View style={styles.walletTop}><Text style={styles.walletLabel}>محفظة USDT للشحن والسحب</Text><MaterialIcons name="account-balance-wallet" color={COLORS.gold} size={22} /></View>
-          <Text style={styles.walletAmount}>{balances.isLoading ? "…" : `${money(usdt)} USDT`}</Text>
-          <View style={styles.walletActions}>
-            <Pressable style={styles.walletButton} onPress={() => router.push("/receive")}><MaterialIcons name="add-circle-outline" size={18} color={COLORS.bg} /><Text style={styles.walletButtonText}>شحن الرصيد</Text></Pressable>
-            <Pressable style={[styles.walletButton, styles.withdrawButton]} onPress={() => router.push("/send")}><MaterialIcons name="north-east" size={18} color={COLORS.cream} /><Text style={[styles.walletButtonText, { color: COLORS.cream }]}>السحب</Text></Pressable>
-          </View>
-        </View>
-
-        <View style={styles.farmScene}>
-          <View style={styles.sceneSky}><Text style={styles.sun}>☀️</Text><Text style={styles.cloudOne}>☁️</Text><Text style={styles.cloudTwo}>☁️</Text></View>
-          <View style={styles.sceneHillBack} />
-          <View style={styles.sceneHillFront} />
-          <View style={styles.sceneTitle}><Text style={styles.sceneHeading}>مزرعتك الخضراء</Text><Text style={styles.sceneCaption}>اعتنِ بحيواناتك واجمع منتجاتها</Text></View>
-          <View style={styles.sceneAnimals}>
-            <View style={styles.sceneAnimal}><Text style={styles.animalEmoji}>🐔</Text><Text style={styles.sceneAnimalLabel}>حظيرة الدجاج</Text></View>
-            <View style={styles.sceneAnimal}><Text style={styles.animalEmoji}>🐑</Text><Text style={styles.sceneAnimalLabel}>حظيرة الأغنام</Text></View>
-            <View style={styles.sceneAnimal}><Text style={styles.animalEmoji}>🐄</Text><Text style={styles.sceneAnimalLabel}>حظيرة الأبقار</Text></View>
-          </View>
-          <View style={styles.sceneFooter}><Text style={styles.sceneFooterText}>🌳  🌼  🌳  🐝  🌷  🌳</Text></View>
-        </View>
-
-        <View style={styles.sectionHeader}><View><Text style={styles.sectionTitle}>متجر الحيوانات</Text><Text style={styles.sectionSub}>اختر الحيوان الذي تريد إضافته لمزرعتك</Text></View><Text style={styles.shopIcon}>🛒</Text></View>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filters}>
-          {categories.map((item) => <Pressable key={item} onPress={() => setCategory(item)} style={[styles.filter, category === item && styles.filterActive]}><Text style={[styles.filterText, category === item && styles.filterTextActive]}>{item}</Text></Pressable>)}
-        </ScrollView>
-
-        <View style={styles.animalGrid}>
-          {visibleAnimals.map((animal) => (
-            <View key={animal.id} style={styles.animalCard}>
-              <View style={[styles.animalArt, { backgroundColor: animal.tint }]}><Text style={styles.cardAnimalEmoji}>{animal.emoji}</Text><View style={styles.priceTag}><Text style={styles.priceTagText}>${animal.price.toLocaleString("en-US")}</Text></View></View>
-              <View style={styles.animalInfo}><Text style={styles.animalName}>{animal.name}</Text><Text style={styles.animalType}>{animal.kind}</Text><View style={styles.profitRow}><Text style={styles.profitLabel}>إنتاج يومي 3.5%</Text><Text style={styles.profitValue}>${money(animal.daily)}</Text></View><View style={styles.buyButtonDisabled}><Text style={styles.buyButtonText}>سيتم تفعيل الشراء بعد ربط السيرفر</Text></View></View>
-            </View>
-          ))}
-        </View>
-
-        <View style={styles.notice}><MaterialIcons name="info-outline" size={20} color={COLORS.gold} /><Text style={styles.noticeText}>هذه مرحلة واجهة المزرعة. لم يتم تفعيل شراء الحيوانات أو جمع الإنتاج بعد؛ لن يتم خصم أموال أو إضافة أرباح قبل ربط العمليات الآمنة بقاعدة البيانات.</Text></View>
-        <View style={styles.bottomLinks}><Pressable onPress={() => router.push("/assets")} style={styles.bottomLink}><MaterialIcons name="wallet" size={20} color={COLORS.green} /><Text style={styles.bottomLinkText}>الأصول</Text></Pressable><Pressable onPress={() => router.push("/transactions")} style={styles.bottomLink}><MaterialIcons name="receipt-long" size={20} color={COLORS.green} /><Text style={styles.bottomLinkText}>المعاملات</Text></Pressable><Pressable onPress={() => router.push("/support")} style={styles.bottomLink}><MaterialIcons name="support-agent" size={20} color={COLORS.green} /><Text style={styles.bottomLinkText}>الدعم</Text></Pressable></View>
-      </ScrollView>
-    </ScreenContainer>
-  );
+  const [selectedBarn, setSelectedBarn] = useState<string | null>(null);
+  const utils = trpc.useUtils();
+  const state = trpc.farm.state.useQuery(undefined, { enabled: !!user, refetchInterval: 30000 });
+  const collect = trpc.farm.collect.useMutation({
+    onSuccess: async (result: any) => { await Promise.all([utils.farm.state.invalidate(), utils.wallet.balances.invalidate(), utils.wallet.transactions.invalidate()]); Alert.alert("تم جمع المنتج", `تمت إضافة ${Number(result.amount).toFixed(3)} USDT إلى محفظتك.`); },
+    onError: e => Alert.alert("تعذر الجمع", e.message),
+  });
+  const animals = state.data?.animals ?? [];
+  const productions = state.data?.productions ?? [];
+  const pending = productions.filter((p: any) => !p.collectedAt);
+  const readyByAnimal = useMemo(() => new Set(pending.map((p: any) => p.animalId)), [pending]);
+  const wallet = Number(state.data?.wallet ?? 0);
+  return <ScreenContainer className="px-0" edges={["top", "left", "right"]}><ScrollView style={s.page} contentContainerStyle={s.content}>
+    <View style={s.top}><View><Text style={s.kicker}>مرحباً بك في</Text><Text style={s.title}>مزرعتي 🌿</Text></View><View style={s.wallet}><Text style={s.walletLabel}>رصيد USDT</Text><Text style={s.walletValue}>{wallet.toFixed(3)}</Text></View></View>
+    <Farm3DScene onSelectBarn={setSelectedBarn} />
+    <View style={s.sectionHead}><Text style={s.sectionTitle}>مناطق المزرعة</Text><Text style={s.muted}>{animals.length} حيوان</Text></View>
+    <View style={s.barnGrid}>{barns.map(b => { const count=animals.filter((a:any)=>a.animalType===b.key).length; const ready=animals.filter((a:any)=>readyByAnimal.has(a.id) && (a.animalType===b.key)).length; return <Pressable key={b.key} onPress={() => setSelectedBarn(selectedBarn === b.key ? null : b.key)} style={[s.barn,{backgroundColor:b.tint,borderColor:selectedBarn===b.key?"#347D40":"#E3D8B9"}]}><View style={s.barnRoof}><Text style={s.barnEmoji}>{b.icon}</Text></View><Text style={s.barnName}>{b.name}</Text><Text style={s.barnMeta}>{count} حيوان · {ready} جاهز</Text><Text style={s.barnDesc}>{b.desc}</Text><Text style={s.openBarn}>اضغط لفتح الحظيرة</Text></Pressable>; })}</View>
+    {selectedBarn && (() => {
+      const barn = barns.find((b) => b.key === selectedBarn)!;
+      const barnAnimals = animals.filter((a: any) => a.animalType === selectedBarn || a.animalKey === selectedBarn);
+      const ids = new Set(barnAnimals.map((a: any) => a.id));
+      const barnProducts = productions.filter((p: any) => ids.has(p.animalId));
+      return <View style={s.barnDetail}>
+        <View style={s.detailHeader}><Text style={s.detailTitle}>{barn.icon} {barn.name}</Text><Pressable onPress={() => setSelectedBarn(null)} style={s.closeDetail}><Text style={s.closeText}>إغلاق ✕</Text></Pressable></View>
+        <Text style={s.detailSub}>الحيوانات الموجودة: {barnAnimals.length} · المنتجات الجاهزة: {barnProducts.filter((p: any) => !p.collectedAt).length}</Text>
+        {barnAnimals.length === 0 ? <Text style={s.empty}>لم تشترِ حيوانات في هذه الحظيرة بعد. يمكنك زيارتها بعد الشراء من المتجر.</Text> : barnAnimals.map((a: any) => {
+          const product = barnProducts.find((p: any) => p.animalId === a.id && !p.collectedAt);
+          const readyAt = new Date(a.nextProductionAt).getTime();
+          const remaining = Math.max(0, readyAt - Date.now());
+          const hours = Math.floor(remaining / 3600000), minutes = Math.floor((remaining % 3600000) / 60000);
+          return <View key={a.id} style={s.animalRow}><Text style={s.animalEmoji}>{barn.icon}</Text><View style={{flex:1}}><Text style={s.animalName}>{a.displayName} · #{a.id}</Text><Text style={s.animalMeta}>{product ? `منتج جاهز: ${product.productName}` : remaining > 0 ? `الإنتاج القادم خلال ${hours}س ${minutes}د` : "يتم تحديث الإنتاج من السيرفر"}</Text></View>{product ? <Pressable disabled={collect.isPending} onPress={() => collect.mutate({productionId: product.id})} style={s.collectBtn}><Text style={s.collectText}>اجمع +{Number(product.amount).toFixed(3)}</Text></Pressable> : <Text style={s.waiting}>⏳</Text>}</View>;
+        })}
+        <Text style={s.detailFoot}>وقت الإنتاج والتحقق من الجمع يتمان على السيرفر؛ المؤقت المعروض هنا للتوضيح فقط.</Text>
+      </View>;
+    })()}
+    <View style={s.sectionHead}><Text style={s.sectionTitle}>منتجات جاهزة للجمع</Text><Text style={s.muted}>{pending.length} منتج</Text></View>
+    {state.isLoading ? <Text style={s.empty}>جارٍ تحميل المزرعة...</Text> : state.error ? <Text style={s.empty}>{state.error.message}</Text> : pending.length===0 ? <Text style={s.empty}>لا توجد منتجات جاهزة حالياً. عد عندما يكتمل إنتاج حيواناتك.</Text> : pending.map((p:any)=><View key={p.id} style={s.productRow}><View style={s.productIcon}><Text style={{fontSize:26}}>{p.productType==="egg"?"🥚":p.productType==="honey"?"🍯":p.productType==="milk"?"🥛":"📦"}</Text></View><View style={{flex:1}}><Text style={s.productName}>{p.productName}</Text><Text style={s.productMeta}>الحيوان #{p.animalId} · جاهز للجمع</Text></View><View style={{alignItems:"flex-end",gap:6}}><Text style={s.productAmount}>+{Number(p.amount).toFixed(3)}</Text><Pressable disabled={collect.isPending} onPress={()=>collect.mutate({productionId:p.id})} style={s.collectBtn}><Text style={s.collectText}>اجمع</Text></Pressable></View></View>)}
+    <View style={s.tip}><MaterialIcons name="info-outline" size={18} color="#6B7C58"/><Text style={s.tipText}>يُحسب الإنتاج من وقت السيرفر. يبقى المنتج جاهزاً حتى تجمعه، ولا يمكن جمعه مرتين.</Text></View>
+  </ScrollView></ScreenContainer>;
 }
-
-const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: COLORS.bg }, content: { padding: 16, paddingBottom: 34 },
-  topBar: { flexDirection: "row", alignItems: "center", gap: 12, marginBottom: 16 }, iconButton: { width: 42, height: 42, borderRadius: 14, backgroundColor: COLORS.panel, alignItems: "center", justifyContent: "center" },
-  brand: { flex: 1 }, brandTitle: { color: COLORS.cream, fontSize: 22, fontWeight: "900", textAlign: "right" }, brandSub: { color: COLORS.muted, fontSize: 11, textAlign: "right", marginTop: 2 }, avatar: { width: 44, height: 44, borderRadius: 16, backgroundColor: "#D8E7B8", alignItems: "center", justifyContent: "center" },
-  walletCard: { backgroundColor: COLORS.panel, borderRadius: 20, borderWidth: 1, borderColor: COLORS.line, padding: 16, marginBottom: 16 }, walletTop: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" }, walletLabel: { color: COLORS.muted, fontSize: 12, fontWeight: "700" }, walletAmount: { color: COLORS.cream, fontSize: 27, fontWeight: "900", textAlign: "right", marginTop: 9 }, walletActions: { flexDirection: "row", gap: 10, marginTop: 14 }, walletButton: { flex: 1, minHeight: 42, borderRadius: 12, backgroundColor: COLORS.green, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7 }, withdrawButton: { backgroundColor: COLORS.greenDark, borderWidth: 1, borderColor: COLORS.line }, walletButtonText: { color: COLORS.bg, fontSize: 12, fontWeight: "900" },
-  farmScene: { height: 250, borderRadius: 22, overflow: "hidden", backgroundColor: "#B8DCE2", marginBottom: 23, position: "relative", borderWidth: 1, borderColor: COLORS.line }, sceneSky: { ...StyleSheet.absoluteFillObject }, sun: { position: "absolute", right: 24, top: 16, fontSize: 34 }, cloudOne: { position: "absolute", left: 30, top: 30, fontSize: 29 }, cloudTwo: { position: "absolute", left: 145, top: 10, fontSize: 24 }, sceneHillBack: { position: "absolute", left: -40, right: -40, bottom: 52, height: 120, borderRadius: 100, backgroundColor: "#8DBE76", transform: [{ scaleX: 1.2 }] }, sceneHillFront: { position: "absolute", left: -30, right: -30, bottom: -55, height: 170, borderRadius: 120, backgroundColor: "#4E9A58" }, sceneTitle: { position: "absolute", top: 16, left: 14, right: 14, alignItems: "center" }, sceneHeading: { color: "#173D29", fontSize: 20, fontWeight: "900", textShadowColor: "rgba(255,255,255,0.5)", textShadowRadius: 5 }, sceneCaption: { color: "#244D34", fontSize: 11, fontWeight: "700", marginTop: 3 }, sceneAnimals: { position: "absolute", left: 12, right: 12, bottom: 45, flexDirection: "row", justifyContent: "space-around", alignItems: "flex-end" }, sceneAnimal: { alignItems: "center", backgroundColor: "rgba(255,255,255,0.28)", borderRadius: 14, paddingHorizontal: 10, paddingVertical: 5 }, animalEmoji: { fontSize: 42 }, sceneAnimalLabel: { color: "#173D29", fontSize: 9, fontWeight: "900" }, sceneFooter: { position: "absolute", bottom: 7, left: 0, right: 0, alignItems: "center" }, sceneFooterText: { fontSize: 20 },
-  sectionHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }, sectionTitle: { color: COLORS.cream, fontSize: 19, fontWeight: "900", textAlign: "right" }, sectionSub: { color: COLORS.muted, fontSize: 11, textAlign: "right", marginTop: 3 }, shopIcon: { fontSize: 27 }, filters: { gap: 8, paddingBottom: 14 }, filter: { paddingHorizontal: 15, paddingVertical: 8, borderRadius: 20, backgroundColor: COLORS.panel, borderWidth: 1, borderColor: COLORS.line }, filterActive: { backgroundColor: COLORS.green, borderColor: COLORS.green }, filterText: { color: COLORS.muted, fontSize: 11, fontWeight: "700" }, filterTextActive: { color: COLORS.bg },
-  animalGrid: { flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", rowGap: 12 }, animalCard: { width: "48.5%", borderRadius: 17, overflow: "hidden", backgroundColor: COLORS.panel, borderWidth: 1, borderColor: COLORS.line }, animalArt: { height: 112, alignItems: "center", justifyContent: "center", position: "relative" }, cardAnimalEmoji: { fontSize: 58 }, priceTag: { position: "absolute", top: 8, right: 8, borderRadius: 10, backgroundColor: "rgba(25,40,25,0.82)", paddingHorizontal: 9, paddingVertical: 5 }, priceTagText: { color: "#FFFFFF", fontSize: 11, fontWeight: "900" }, animalInfo: { padding: 10 }, animalName: { color: COLORS.cream, fontSize: 13, fontWeight: "900", textAlign: "right" }, animalType: { color: COLORS.muted, fontSize: 10, textAlign: "right", marginTop: 2 }, profitRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: 9 }, profitLabel: { color: COLORS.muted, fontSize: 9 }, profitValue: { color: COLORS.green, fontSize: 11, fontWeight: "900" }, buyButtonDisabled: { marginTop: 10, borderRadius: 9, backgroundColor: COLORS.greenDark, paddingVertical: 8, paddingHorizontal: 4, alignItems: "center" }, buyButtonText: { color: COLORS.muted, fontSize: 9, fontWeight: "700", textAlign: "center" },
-  notice: { flexDirection: "row", gap: 9, alignItems: "flex-start", backgroundColor: "rgba(244,201,93,0.09)", borderColor: "rgba(244,201,93,0.25)", borderWidth: 1, borderRadius: 13, padding: 12, marginTop: 18 }, noticeText: { flex: 1, color: COLORS.muted, fontSize: 10, lineHeight: 17, textAlign: "right" }, bottomLinks: { flexDirection: "row", justifyContent: "space-around", paddingTop: 20 }, bottomLink: { alignItems: "center", gap: 5 }, bottomLinkText: { color: COLORS.muted, fontSize: 10, fontWeight: "700" },
-});
+const s=StyleSheet.create({page:{flex:1,backgroundColor:"#F5F1E3"},content:{padding:16,paddingBottom:30,gap:16},top:{flexDirection:"row",alignItems:"center",justifyContent:"space-between"},kicker:{fontSize:12,color:"#6B7C58",textAlign:"right"},title:{fontSize:27,fontWeight:"900",color:"#263A25",textAlign:"right"},wallet:{backgroundColor:"#2F713C",paddingHorizontal:15,paddingVertical:9,borderRadius:16,alignItems:"flex-end"},walletLabel:{color:"#D9F0D2",fontSize:11},walletValue:{color:"#fff",fontWeight:"900",fontSize:19},field:{position:"absolute",right:25,top:80,backgroundColor:"#C6A15C",padding:14,borderRadius:15,transform:[{rotate:"-5deg"}],alignItems:"center"},path:{position:"absolute",left:-15,right:-15,bottom:40,height:30,backgroundColor:"#D9B77A",transform:[{rotate:"-8deg"}],borderTopWidth:3,borderBottomWidth:3,borderColor:"#C69A5C"},sectionHead:{flexDirection:"row",justifyContent:"space-between",alignItems:"center"},sectionTitle:{fontSize:18,fontWeight:"900",color:"#263A25"},muted:{fontSize:12,color:"#6B7C58"},barnGrid:{flexDirection:"row",flexWrap:"wrap",gap:10},barn:{width:"48%",borderRadius:18,borderWidth:2,borderColor:"#E3D8B9",padding:12,minHeight:140,alignItems:"center",justifyContent:"center"},openBarn:{fontSize:10,color:"#347D40",fontWeight:"900",marginTop:6},barnDetail:{backgroundColor:"#FFFDF5",borderRadius:18,borderWidth:2,borderColor:"#DCC99E",padding:13,gap:10},detailHeader:{flexDirection:"row",alignItems:"center",justifyContent:"space-between"},detailTitle:{fontSize:17,fontWeight:"900",color:"#263A25"},closeDetail:{backgroundColor:"#E9E2D0",paddingHorizontal:10,paddingVertical:6,borderRadius:9},closeText:{fontSize:11,color:"#5D624F",fontWeight:"800"},detailSub:{fontSize:11,color:"#718064",textAlign:"right"},animalRow:{flexDirection:"row",alignItems:"center",gap:9,backgroundColor:"#F4F0E4",borderRadius:13,padding:10},animalEmoji:{fontSize:27},animalName:{fontSize:12,fontWeight:"900",color:"#263A25",textAlign:"right"},animalMeta:{fontSize:10,color:"#718064",marginTop:4,textAlign:"right"},waiting:{fontSize:18},detailFoot:{fontSize:10,color:"#879078",textAlign:"right",lineHeight:16},barnRoof:{width:58,height:48,borderRadius:14,backgroundColor:"rgba(255,255,255,.55)",alignItems:"center",justifyContent:"center",marginBottom:6},barnEmoji:{fontSize:30},barnName:{fontSize:13,fontWeight:"900",color:"#34432C"},barnMeta:{fontSize:11,color:"#526248",marginTop:4},barnDesc:{fontSize:10,color:"#738064",marginTop:4},empty:{backgroundColor:"#fff",borderRadius:14,padding:18,color:"#6B7C58",textAlign:"center",lineHeight:22},productRow:{backgroundColor:"#fff",borderRadius:16,padding:12,flexDirection:"row",alignItems:"center",gap:10,borderWidth:1,borderColor:"#E9E2D0"},productIcon:{width:48,height:48,borderRadius:14,backgroundColor:"#F7F1DE",alignItems:"center",justifyContent:"center"},productName:{fontWeight:"900",color:"#263A25",textAlign:"right"},productMeta:{fontSize:11,color:"#6B7C58",marginTop:4,textAlign:"right"},productAmount:{fontWeight:"900",color:"#287B3B"},collectBtn:{backgroundColor:"#347D40",paddingHorizontal:14,paddingVertical:6,borderRadius:10},collectText:{color:"#fff",fontSize:12,fontWeight:"900"},tip:{flexDirection:"row",gap:8,alignItems:"flex-start",backgroundColor:"#E7EEDB",padding:12,borderRadius:14},tipText:{flex:1,color:"#59694C",fontSize:11,lineHeight:18,textAlign:"right"}});
