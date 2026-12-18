@@ -33,6 +33,8 @@ export const transactionTypeEnum = pgEnum("transaction_type", [
   "withdrawal",
   "trade",
   "transfer",
+  "farm_purchase",
+  "farm_earning",
 ]);
 
 export const transactionStatusEnum = pgEnum(
@@ -477,36 +479,61 @@ export const notificationReads = pgTable(
 export type NotificationRead =
   typeof notificationReads.$inferSelect;
 
+
 /* =========================
    FARM GAME
 ========================= */
-export const farmBalances = pgTable("farm_balances", {
-  id: serial("id").primaryKey(),
-  userId: integer("userId").notNull().unique(),
-  amount: numeric("amount", { precision: 24, scale: 8 }).default("0").notNull(),
-  updatedAt: timestamp("updatedAt").defaultNow().notNull(),
-});
 
-export const farmAnimals = pgTable("farm_animals", {
-  id: serial("id").primaryKey(),
-  userId: integer("userId").notNull(),
-  animalKey: varchar("animalKey", { length: 40 }).notNull(),
-  animalName: varchar("animalName", { length: 80 }).notNull(),
-  purchasePrice: numeric("purchasePrice", { precision: 24, scale: 8 }).notNull(),
-  dailyRate: numeric("dailyRate", { precision: 8, scale: 6 }).default("0.035").notNull(),
-  dailyReward: numeric("dailyReward", { precision: 24, scale: 8 }).notNull(),
-  purchasedAt: timestamp("purchasedAt").defaultNow().notNull(),
-  nextProductionAt: timestamp("nextProductionAt").notNull(),
-  lastClaimedAt: timestamp("lastClaimedAt"),
-  status: varchar("status", { length: 16 }).default("active").notNull(),
-});
+export const farmAnimalCatalog = pgTable(
+  "farm_animal_catalog",
+  {
+    id: serial("id").primaryKey(),
+    animalKey: varchar("animalKey", { length: 48 }).notNull().unique(),
+    animalType: varchar("animalType", { length: 24 }).notNull(),
+    tier: integer("tier").notNull(),
+    displayName: varchar("displayName", { length: 100 }).notNull(),
+    productType: varchar("productType", { length: 48 }).notNull(),
+    productName: varchar("productName", { length: 100 }).notNull(),
+    price: numeric("price", { precision: 24, scale: 8 }).notNull(),
+    dailyRate: numeric("dailyRate", { precision: 8, scale: 6 }).default("0.035000").notNull(),
+    active: boolean("active").default(true).notNull(),
+    createdAt: timestamp("createdAt").defaultNow().notNull(),
+    updatedAt: timestamp("updatedAt").defaultNow().notNull(),
+  },
+  (table) => ({ typeIdx: index("farm_catalog_type_idx").on(table.animalType, table.tier) }),
+);
 
-export const farmLedger = pgTable("farm_ledger", {
-  id: serial("id").primaryKey(),
-  userId: integer("userId").notNull(),
-  animalId: integer("animalId"),
-  kind: varchar("kind", { length: 32 }).notNull(),
-  amount: numeric("amount", { precision: 24, scale: 8 }).notNull(),
-  description: text("description"),
-  createdAt: timestamp("createdAt").defaultNow().notNull(),
-});
+export const farmAnimals = pgTable(
+  "farm_animals",
+  {
+    id: serial("id").primaryKey(),
+    userId: integer("userId").notNull(),
+    catalogId: integer("catalogId").notNull(),
+    animalKey: varchar("animalKey", { length: 48 }).notNull(),
+    animalType: varchar("animalType", { length: 24 }).notNull(),
+    displayName: varchar("displayName", { length: 100 }).notNull(),
+    productType: varchar("productType", { length: 48 }).notNull(),
+    productName: varchar("productName", { length: 100 }).notNull(),
+    purchasePrice: numeric("purchasePrice", { precision: 24, scale: 8 }).notNull(),
+    dailyRate: numeric("dailyRate", { precision: 8, scale: 6 }).notNull(),
+    purchasedAt: timestamp("purchasedAt").defaultNow().notNull(),
+    nextProductionAt: timestamp("nextProductionAt").notNull(),
+    active: boolean("active").default(true).notNull(),
+  },
+  (table) => ({ userIdx: index("farm_animals_user_idx").on(table.userId), dueIdx: index("farm_animals_due_idx").on(table.active, table.nextProductionAt) }),
+);
+
+export const farmProductions = pgTable(
+  "farm_productions",
+  {
+    id: serial("id").primaryKey(),
+    userId: integer("userId").notNull(),
+    animalId: integer("animalId").notNull(),
+    productType: varchar("productType", { length: 48 }).notNull(),
+    productName: varchar("productName", { length: 100 }).notNull(),
+    amount: numeric("amount", { precision: 24, scale: 8 }).notNull(),
+    producedAt: timestamp("producedAt").defaultNow().notNull(),
+    collectedAt: timestamp("collectedAt"),
+  },
+  (table) => ({ userIdx: index("farm_productions_user_idx").on(table.userId), pendingIdx: index("farm_productions_pending_idx").on(table.animalId, table.collectedAt), pendingAnimalUnique: uniqueIndex("farm_one_pending_product_per_animal").on(table.animalId).where(sql`${table.collectedAt} IS NULL`) }),
+);
