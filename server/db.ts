@@ -17,11 +17,11 @@ import postgres from "postgres";
 
 import {
   InsertUser,
-  farmAnimals,
-  farmBalances,
-  farmLedger,
   auditLogs,
   depositRequests,
+  farmAnimalCatalog,
+  farmAnimals,
+  farmProductions,
   notificationReads,
   notifications,
   referralRewards,
@@ -2805,82 +2805,115 @@ export async function rejectWithdrawal(
   ));
 }
 
+
 /* =========================
    FARM GAME
 ========================= */
-export const FARM_ANIMAL_CATALOG = [
-  { key: "chicken_50", name: "الدجاجة الأولى", price: 50, product: "بيضة" },
-  { key: "chicken_75", name: "الدجاجة الثانية", price: 75, product: "بيضة" },
-  { key: "sheep_100", name: "الغنمة الأولى", price: 100, product: "حليب" },
-  { key: "sheep_150", name: "الغنمة الثانية", price: 150, product: "حليب" },
-  { key: "goat_200", name: "الماعز الأول", price: 200, product: "حليب" },
-  { key: "goat_250", name: "الماعز الثاني", price: 250, product: "حليب" },
-  { key: "bee_300", name: "خلية النحل الأولى", price: 300, product: "عسل" },
-  { key: "bee_450", name: "خلية النحل الثانية", price: 450, product: "عسل" },
-  { key: "cow_600", name: "البقرة الأولى", price: 600, product: "حليب" },
-  { key: "cow_1000", name: "البقرة الثانية", price: 1000, product: "حليب" },
-  { key: "pig_1500", name: "الخنزير الأول", price: 1500, product: "منتج الخنزير" },
-  { key: "pig_2000", name: "الخنزير الثاني", price: 2000, product: "منتج الخنزير" },
-] as const;
 
-export async function getFarmOverview(userId: number) {
-  const database = await getDb();
-  if (!database) throw new Error("Database not available");
-  const [balance] = await database.select().from(farmBalances).where(eq(farmBalances.userId, userId)).limit(1);
-  const animals = await database.select().from(farmAnimals).where(and(eq(farmAnimals.userId, userId), eq(farmAnimals.status, "active"))).orderBy(desc(farmAnimals.purchasedAt));
-  const ledger = await database.select().from(farmLedger).where(eq(farmLedger.userId, userId)).orderBy(desc(farmLedger.createdAt)).limit(30);
-  return { balance: balance?.amount ?? "0", animals, ledger, catalog: FARM_ANIMAL_CATALOG.map((a) => ({ ...a, dailyReward: (a.price * 0.035).toFixed(8) })) };
+const FARM_CURRENCY = "USDT";
+const FARM_CYCLE_MS = 24 * 60 * 60 * 1000;
+
+// Multiply PostgreSQL numeric strings without converting money to binary floats.
+function multiplyDecimalsTo8(value: string, rate: string): string {
+  const toScaled = (raw: string, scale: number) => {
+    const [whole, fraction = ""] = raw.split(".");
+    if (!/^\d+$/.test(whole) || !/^\d*$/.test(fraction)) throw new Error("Invalid decimal value");
+    return BigInt(whole) * (10n ** BigInt(scale)) + BigInt((fraction + "0".repeat(scale)).slice(0, scale) || "0");
+  };
+  const product = toScaled(value, 8) * toScaled(rate, 6);
+  const divisor = 10n ** 6n;
+  const rounded = (product + divisor / 2n) / divisor;
+  const whole = rounded / (10n ** 8n);
+  const fraction = String(rounded % (10n ** 8n)).padStart(8, "0");
+  return `${whole}.${fraction}`;
 }
 
-/** Move already-deposited USDT into the separate farm wallet. */
-export async function fundFarmWallet(userId: number, amountInput: number) {
-  const database = await getDb();
-  if (!database) throw new Error("Database not available");
-  const amount = amountInput.toFixed(8);
+export async function getFarmCatalog() {
+  const db = await getDb();
+  if (!db) return [];
+  return db.select().from(farmAnimalCatalog).where(eq(farmAnimalCatalog.active, true)).orderBy(farmAnimalCatalog.price);
+}
+
+export async function getFarmState(userId: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
   const now = new Date();
-  if (!Number.isFinite(amountInput) || amountInput <= 0) throw new Error("مبلغ غير صالح");
-  return database.transaction(async (tx) => {
-    const [debited] = await tx.update(walletBalances).set({ amount: sql`${walletBalances.amount} - ${amount}`, updatedAt: now }).where(and(eq(walletBalances.userId, userId), eq(walletBalances.currency, "USDT"), sql`${walletBalances.amount} >= ${amount}`)).returning({ id: walletBalances.id });
-    if (!debited) throw new Error("رصيد USDT غير كافٍ");
-    const [farm] = await tx.insert(farmBalances).values({ userId, amount, updatedAt: now }).onConflictDoUpdate({ target: farmBalances.userId, set: { amount: sql`${farmBalances.amount} + ${amount}`, updatedAt: now } }).returning({ amount: farmBalances.amount });
-    await tx.insert(farmLedger).values({ userId, kind: "fund", amount, description: "تحويل من محفظة USDT إلى محفظة المزرعة", createdAt: now });
-    return { farmBalance: farm.amount };
+  await db.transaction(async (tx) => {
+    const owned = await tx.select().from(farmAnimals).where(and(eq(farmAnimals.userId, userId), eq(farmAnimals.active, true)));
+    for (const animal of owned) {
+      if (animal.nextProductionAt.getTime() > now.getTime()) continue;
+      const pending = await tx.select({ id: farmProductions.id }).from(farmProductions).where(and(eq(farmProductions.animalId, animal.id), sql`${farmProductions.collectedAt} IS NULL`)).limit(1);
+      if (pending.length) continue;
+      const amount = multiplyDecimalsTo8(animal.purchasePrice, animal.dailyRate);
+      await tx.insert(farmProductions).values({ userId, animalId: animal.id, productType: animal.productType, productName: animal.productName, amount, producedAt: now }).onConflictDoNothing();
+    }
+  });
+  const [catalog, animals, productions, balances] = await Promise.all([
+    getFarmCatalog(),
+    db.select().from(farmAnimals).where(and(eq(farmAnimals.userId, userId), eq(farmAnimals.active, true))).orderBy(desc(farmAnimals.purchasedAt)),
+    db.select().from(farmProductions).where(eq(farmProductions.userId, userId)).orderBy(desc(farmProductions.producedAt)),
+    getWalletBalances(userId),
+  ]);
+  return { catalog, animals, productions, wallet: balances.find((b) => b.currency === FARM_CURRENCY)?.amount ?? "0" };
+}
+
+export async function buyFarmAnimal(userId: number, catalogId: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  return db.transaction(async (tx) => {
+    const item = (await tx.select().from(farmAnimalCatalog).where(and(eq(farmAnimalCatalog.id, catalogId), eq(farmAnimalCatalog.active, true))).limit(1))[0];
+    if (!item) throw new Error("هذا الحيوان غير متاح للشراء");
+    const debited = await tx.update(walletBalances).set({ amount: sql`${walletBalances.amount} - ${item.price}`, updatedAt: new Date() }).where(and(eq(walletBalances.userId, userId), eq(walletBalances.currency, FARM_CURRENCY), gte(walletBalances.amount, item.price))).returning({ id: walletBalances.id });
+    if (!debited.length) throw new Error("رصيد USDT غير كافٍ لشراء هذا الحيوان");
+    const now = new Date();
+    const animal = (await tx.insert(farmAnimals).values({ userId, catalogId: item.id, animalKey: item.animalKey, animalType: item.animalType, displayName: item.displayName, productType: item.productType, productName: item.productName, purchasePrice: item.price, dailyRate: item.dailyRate, purchasedAt: now, nextProductionAt: new Date(now.getTime() + FARM_CYCLE_MS) }).returning())[0];
+    await tx.insert(transactions).values({ transactionId: `FARM-BUY-${randomUUID()}`, userId, type: "farm_purchase", amount: item.price, currency: FARM_CURRENCY, status: "completed" });
+    return { success: true, animal };
   });
 }
 
-export async function buyFarmAnimal(userId: number, animalKey: string) {
-  const database = await getDb();
-  if (!database) throw new Error("Database not available");
-  const item = FARM_ANIMAL_CATALOG.find((a) => a.key === animalKey);
-  if (!item) throw new Error("الحيوان غير موجود في المتجر");
-  const now = new Date();
-  const price = item.price.toFixed(8);
-  const reward = (item.price * 0.035).toFixed(8);
-  return database.transaction(async (tx) => {
-    const [debited] = await tx.update(farmBalances).set({ amount: sql`${farmBalances.amount} - ${price}`, updatedAt: now }).where(and(eq(farmBalances.userId, userId), sql`${farmBalances.amount} >= ${price}`)).returning({ id: farmBalances.id });
-    if (!debited) throw new Error("رصيد المزرعة غير كافٍ. اشحن محفظتك وحوّل USDT إلى المزرعة أولاً.");
-    const [animal] = await tx.insert(farmAnimals).values({ userId, animalKey: item.key, animalName: item.name, purchasePrice: price, dailyRate: "0.035", dailyReward: reward, purchasedAt: now, nextProductionAt: new Date(now.getTime() + 24 * 60 * 60 * 1000), status: "active" }).returning();
-    await tx.insert(farmLedger).values({ userId, animalId: animal.id, kind: "purchase", amount: `-${price}`, description: `شراء ${item.name}`, createdAt: now });
-    return animal;
+export async function collectFarmProduction(userId: number, productionId: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  return db.transaction(async (tx) => {
+    const production = (await tx.select().from(farmProductions).where(and(eq(farmProductions.id, productionId), eq(farmProductions.userId, userId), sql`${farmProductions.collectedAt} IS NULL`)).limit(1))[0];
+    if (!production) throw new Error("هذا المنتج غير موجود أو تم جمعه مسبقاً");
+    const now = new Date();
+    const claimed = await tx.update(farmProductions).set({ collectedAt: now }).where(and(eq(farmProductions.id, productionId), eq(farmProductions.userId, userId), sql`${farmProductions.collectedAt} IS NULL`)).returning({ id: farmProductions.id });
+    if (!claimed.length) throw new Error("تم جمع هذا المنتج مسبقاً");
+    const animal = (await tx.select().from(farmAnimals).where(and(eq(farmAnimals.id, production.animalId), eq(farmAnimals.userId, userId))).limit(1))[0];
+    if (!animal) throw new Error("الحيوان المرتبط بهذا المنتج غير موجود");
+    await tx.update(farmAnimals).set({ nextProductionAt: new Date(now.getTime() + FARM_CYCLE_MS) }).where(eq(farmAnimals.id, animal.id));
+    // Serialize first-wallet-row creation for this user if they do not yet have a USDT balance row.
+    await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for("update");
+    const balance = (await tx.select().from(walletBalances).where(and(eq(walletBalances.userId, userId), eq(walletBalances.currency, FARM_CURRENCY))).limit(1))[0];
+    if (balance) {
+      await tx.update(walletBalances).set({ amount: sql`${walletBalances.amount} + ${production.amount}`, updatedAt: now }).where(eq(walletBalances.id, balance.id));
+    } else {
+      await tx.insert(walletBalances).values({ userId, currency: FARM_CURRENCY, amount: production.amount });
+    }
+    await tx.insert(transactions).values({ transactionId: `FARM-EARN-${randomUUID()}`, userId, type: "farm_earning", amount: production.amount, currency: FARM_CURRENCY, status: "completed" });
+    return { success: true, amount: production.amount, productName: production.productName, animalName: animal.displayName };
   });
 }
 
-export async function claimFarmAnimal(userId: number, animalId: number) {
-  const database = await getDb();
-  if (!database) throw new Error("Database not available");
-  const now = new Date();
-  return database.transaction(async (tx) => {
-    const [animal] = await tx.select().from(farmAnimals).where(and(eq(farmAnimals.id, animalId), eq(farmAnimals.userId, userId), eq(farmAnimals.status, "active"))).limit(1);
-    if (!animal) throw new Error("الحيوان غير موجود");
-    const dueAt = new Date(animal.nextProductionAt).getTime();
-    if (dueAt > now.getTime()) throw new Error("لم يكتمل وقت الإنتاج بعد");
-    const cycles = Math.floor((now.getTime() - dueAt) / (24 * 60 * 60 * 1000)) + 1;
-    const amount = (Number(animal.dailyReward) * cycles).toFixed(8);
-    const nextAt = new Date(dueAt + cycles * 24 * 60 * 60 * 1000);
-    const [claimed] = await tx.update(farmAnimals).set({ nextProductionAt: nextAt, lastClaimedAt: now }).where(and(eq(farmAnimals.id, animalId), eq(farmAnimals.userId, userId), sql`${farmAnimals.nextProductionAt} <= ${now}`)).returning({ id: farmAnimals.id });
-    if (!claimed) throw new Error("تم جمع هذا الإنتاج بالفعل؛ حدّث الصفحة");
-    const [balance] = await tx.insert(farmBalances).values({ userId, amount, updatedAt: now }).onConflictDoUpdate({ target: farmBalances.userId, set: { amount: sql`${farmBalances.amount} + ${amount}`, updatedAt: now } }).returning({ amount: farmBalances.amount });
-    await tx.insert(farmLedger).values({ userId, animalId, kind: "production", amount, description: `جمع إنتاج ${animal.animalName} (${cycles} دورة)`, createdAt: now });
-    return { amount, cycles, balance: balance.amount, nextProductionAt: nextAt };
-  });
+export async function listFarmAdminOverview() {
+  const db = await getDb();
+  if (!db) return { catalog: [], animals: [], productions: [] };
+  const [catalog, animals, productions] = await Promise.all([
+    db.select().from(farmAnimalCatalog).orderBy(farmAnimalCatalog.price),
+    db.select().from(farmAnimals).orderBy(desc(farmAnimals.purchasedAt)),
+    db.select().from(farmProductions).orderBy(desc(farmProductions.producedAt)),
+  ]);
+  return { catalog, animals, productions };
+}
+
+export async function updateFarmCatalogItem(input: { id: number; price: string; dailyRate: string; active: boolean }) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  if (!/^\d+(\.\d{1,8})?$/.test(input.price) || Number(input.price) <= 0) throw new Error("سعر الحيوان غير صالح");
+  if (!/^0(\.\d{1,6})?$/.test(input.dailyRate) || Number(input.dailyRate) <= 0 || Number(input.dailyRate) > 1) throw new Error("نسبة الإنتاج غير صالحة");
+  const updated = await db.update(farmAnimalCatalog).set({ price: input.price, dailyRate: input.dailyRate, active: input.active, updatedAt: new Date() }).where(eq(farmAnimalCatalog.id, input.id)).returning();
+  if (!updated.length) throw new Error("نوع الحيوان غير موجود");
+  return updated[0];
 }
