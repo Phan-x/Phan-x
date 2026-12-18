@@ -1,313 +1,102 @@
-import { useRouter, useFocusEffect } from "expo-router";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { Image, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { useMemo, useState } from "react";
+import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { router } from "expo-router";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
-import Svg, { Polyline } from "react-native-svg";
 import { ScreenContainer } from "@/components/screen-container";
-import { formatAmount } from "@/constants/currencies";
-import type { CurrencyCode } from "@/lib/_core/preferences";
-import * as Preferences from "@/lib/_core/preferences";
 import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/hooks/use-auth";
 
-// ألوان التصميم: أسود + أصفر (حسب المرجع)
-const C = {
-  bg: "#000000",
-  card: "#1A1A1C",
-  tile: "#1E1E20",
-  border: "rgba(255,255,255,0.10)",
-  text: "#FFFFFF",
-  muted: "#8A8A8E",
-  yellow: "#FFE600",
-  yellowDark: "#14120A",
-  red: "#FF5C5C",
+const COLORS = {
+  bg: "#10251B", panel: "#193829", panel2: "#214833", green: "#8DD36B",
+  greenDark: "#284F35", cream: "#FFF7E5", muted: "#B8CDB8", gold: "#F4C95D",
+  line: "rgba(255,255,255,0.12)",
 };
 
-type IconName = keyof typeof MaterialIcons.glyphMap;
-
-// شبكة الأيقونات (من اليمين إلى اليسار)
-const GRID: { label: string; icon: IconName; route: string }[] = [
-  { label: "سحب", icon: "north-east", route: "/send" },
-  { label: "تحديث", icon: "sync", route: "refresh" },
-  { label: "المزرعة", icon: "agriculture", route: "/trade" },
-  { label: "المتجر", icon: "storefront", route: "/predict" },
-  { label: "المعاملات", icon: "receipt-long", route: "/transactions" },
-  { label: "إحالة", icon: "person-add-alt-1", route: "/referral" },
-  { label: "الأمان", icon: "security", route: "/settings" },
-  { label: "أكثر", icon: "apps", route: "/menu" },
+type Animal = { id: string; name: string; kind: string; price: number; daily: number; emoji: string; tint: string };
+const ANIMALS: Animal[] = [
+  { id: "chicken-50", name: "دجاجة بلدية", kind: "دجاج", price: 50, daily: 1.75, emoji: "🐔", tint: "#F5D99A" },
+  { id: "chicken-75", name: "دجاجة ذهبية", kind: "دجاج", price: 75, daily: 2.625, emoji: "🐓", tint: "#EFCB78" },
+  { id: "sheep-100", name: "غنمة صغيرة", kind: "أغنام", price: 100, daily: 3.5, emoji: "🐑", tint: "#E8E5D8" },
+  { id: "sheep-150", name: "غنمة صوفية", kind: "أغنام", price: 150, daily: 5.25, emoji: "🐑", tint: "#D8E5D5" },
+  { id: "goat-200", name: "ماعز جبلي", kind: "ماعز", price: 200, daily: 7, emoji: "🐐", tint: "#D9C6A4" },
+  { id: "goat-250", name: "ماعز مميز", kind: "ماعز", price: 250, daily: 8.75, emoji: "🐐", tint: "#C9D7C2" },
+  { id: "bee-300", name: "خلية نحل", kind: "نحل", price: 300, daily: 10.5, emoji: "🐝", tint: "#F2D36E" },
+  { id: "bee-450", name: "خلية نحل كبيرة", kind: "نحل", price: 450, daily: 15.75, emoji: "🍯", tint: "#E9B84F" },
+  { id: "cow-600", name: "بقرة حلوب", kind: "أبقار", price: 600, daily: 21, emoji: "🐄", tint: "#E9E8DF" },
+  { id: "cow-1000", name: "بقرة مميزة", kind: "أبقار", price: 1000, daily: 35, emoji: "🐄", tint: "#D9E5E8" },
+  { id: "pig-1500", name: "خنزير صغير", kind: "خنازير", price: 1500, daily: 52.5, emoji: "🐖", tint: "#F0B6B2" },
+  { id: "pig-2000", name: "خنزير مميز", kind: "خنازير", price: 2000, daily: 70, emoji: "🐖", tint: "#E99D9D" },
 ];
 
-// رسم زخرفي (غير مرتبط ببيانات حقيقية)
-const SPARK = "0,46 8,40 14,44 20,30 26,36 32,24 38,32 44,18 50,26 56,14 62,22 70,10 78,16 86,4";
+const money = (value: number) => value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 3 });
 
-export default function HomeScreen() {
-  const router = useRouter();
-  const [hidden, setHidden] = useState(false);
+export default function FarmHomeScreen() {
   const { user } = useAuth();
   const balances = trpc.wallet.balances.useQuery(undefined, { enabled: !!user });
-  const farmSummary = trpc.farm.summary.useQuery(undefined, { enabled: !!user, refetchInterval: 20000 });
-  const farmAnimals = trpc.farm.myAnimals.useQuery(undefined, { enabled: !!user, refetchInterval: 20000 });
-  const available = Number(balances.data?.find((b: any) => b.currency === "USDT")?.amount ?? 0);
-  const usdt = available;
-  const fmt2 = (n: number) => n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  const [currency, setCurrency] = useState<CurrencyCode>("USD");
-  useFocusEffect(useCallback(() => { Preferences.getCurrency().then(setCurrency); }, []));
-  // عدّاد: كل مرة تفتح الرئيسية يبدأ الرصيد من الصفر ويصعد بسرعة إلى قيمته
-  const [runKey, setRunKey] = useState(0);
-  const [shown, setShown] = useState(0);
-  useFocusEffect(useCallback(() => { setRunKey((k) => k + 1); }, []));
-  useEffect(() => {
-    if (!(usdt > 0)) { setShown(0); return; }
-    const start = Date.now();
-    const DURATION = 1600;
-    let raf: any;
-    setShown(0);
-    const tick = () => {
-      const p = Math.min(1, (Date.now() - start) / DURATION);
-      const eased = 1 - Math.pow(1 - p, 3);
-      setShown(p >= 1 ? usdt : usdt * eased);
-      if (p < 1) raf = requestAnimationFrame(tick);
-    };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [runKey, usdt]);
-  const total = formatAmount(shown, currency);
-  const usdtText = shown.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-
-  const [notice, setNotice] = useState("");
-  const showNotice = (message: string) => { setNotice(message); setTimeout(() => setNotice(""), 2200); };
-  const [refreshing, setRefreshing] = useState(false);
-  const handleRefresh = async () => {
-    if (refreshing) return;
-    setRefreshing(true);
-    try {
-      await Promise.all([balances.refetch(), farmSummary.refetch(), farmAnimals.refetch()]);
-      showNotice("تم تحديث البيانات");
-    } catch {
-      showNotice("تعذر التحديث، حاول مرة أخرى");
-    } finally {
-      setRefreshing(false);
-    }
-  };
-
-  const [query, setQuery] = useState("");
-  const readyCount = (farmAnimals.data ?? []).filter((a: any) => new Date(a.nextProductAt).getTime() <= Date.now()).length;
+  const usdt = Number(balances.data?.find((item: any) => item.currency === "USDT")?.amount ?? 0);
+  const [category, setCategory] = useState("الكل");
+  const categories = ["الكل", "دجاج", "أغنام", "ماعز", "نحل", "أبقار", "خنازير"];
+  const visibleAnimals = useMemo(() => category === "الكل" ? ANIMALS : ANIMALS.filter((a) => a.kind === category), [category]);
 
   return (
-    <ScreenContainer className="px-0" edges={["top", "left", "right"]}>
-      <View style={styles.root}>
-        <ScrollView
-          showsVerticalScrollIndicator={false}
-          contentContainerStyle={styles.content}
-          keyboardShouldPersistTaps="handled"
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={handleRefresh} tintColor={C.yellow} colors={[C.yellow]} progressBackgroundColor={C.card} />}
-        >
-          {/* الهيدر: صورة + بحث + أيقونات */}
-          <View style={styles.header}>
-            <Pressable onPress={() => router.push("/menu")} style={styles.avatar}>
-              <MaterialIcons name="person" size={22} color={C.yellowDark} />
-            </Pressable>
+    <ScreenContainer edges={["top", "left", "right"]} className="px-0">
+      <ScrollView style={styles.screen} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+        <View style={styles.topBar}>
+          <Pressable onPress={() => router.push("/menu")} style={styles.iconButton}><MaterialIcons name="menu" size={24} color={COLORS.cream} /></Pressable>
+          <View style={styles.brand}><Text style={styles.brandTitle}>مزرعتي</Text><Text style={styles.brandSub}>مرحباً بك في مزرعتك</Text></View>
+          <View style={styles.avatar}><Text style={{ fontSize: 24 }}>👨‍🌾</Text></View>
+        </View>
 
-            <View style={styles.search}>
-              <MaterialIcons name="search" size={20} color={C.muted} />
-              <TextInput
-                value={query}
-                onChangeText={setQuery}
-                placeholder="ابحث"
-                placeholderTextColor={C.muted}
-                style={[styles.searchInput, noOutline]}
-                underlineColorAndroid="transparent"
-                textAlign="right"
-                autoCapitalize="none"
-                autoCorrect={false}
-              />
-            </View>
-
-            <HeaderIcon icon="qr-code-scanner" onPress={() => router.push("/qr-scanner")} />
-            <HeaderIcon icon="headset-mic" onPress={() => router.push("/support")} />
-            <HeaderIcon icon="notifications-none" dot onPress={() => router.push("/notifications")} />
+        <View style={styles.walletCard}>
+          <View style={styles.walletTop}><Text style={styles.walletLabel}>محفظة USDT للشحن والسحب</Text><MaterialIcons name="account-balance-wallet" color={COLORS.gold} size={22} /></View>
+          <Text style={styles.walletAmount}>{balances.isLoading ? "…" : `${money(usdt)} USDT`}</Text>
+          <View style={styles.walletActions}>
+            <Pressable style={styles.walletButton} onPress={() => router.push("/receive")}><MaterialIcons name="add-circle-outline" size={18} color={COLORS.bg} /><Text style={styles.walletButtonText}>شحن الرصيد</Text></Pressable>
+            <Pressable style={[styles.walletButton, styles.withdrawButton]} onPress={() => router.push("/send")}><MaterialIcons name="north-east" size={18} color={COLORS.cream} /><Text style={[styles.walletButtonText, { color: COLORS.cream }]}>السحب</Text></Pressable>
           </View>
+        </View>
 
-          {/* إجمالي الأصول */}
-          <View style={styles.totalBlock}>
-            <View style={styles.totalLabelRow}>
-              <Text style={styles.totalLabel}>إجمالي الأصول</Text>
-              <Pressable onPress={() => setHidden(!hidden)} hitSlop={10}>
-                <MaterialIcons name={hidden ? "visibility-off" : "visibility"} size={20} color={C.muted} />
-              </Pressable>
-            </View>
-
-            <View style={styles.totalRow}>
-              <View style={styles.amountWrap}>
-                <Text style={styles.totalValue} numberOfLines={1} adjustsFontSizeToFit>
-                  {hidden ? "••••••" : usdtText}
-                </Text>
-                <View style={styles.unit}>
-                  <Text style={styles.unitText}>USDT</Text>
-                  <MaterialIcons name="arrow-drop-down" size={18} color={C.text} />
-                </View>
-              </View>
-
-              <View style={styles.spark}>
-                <Svg width={90} height={54} viewBox="0 0 90 54">
-                  <Polyline points={SPARK} fill="none" stroke={C.yellow} strokeOpacity={0.25} strokeWidth={7} strokeLinejoin="round" strokeLinecap="round" />
-                  <Polyline points={SPARK} fill="none" stroke={C.yellow} strokeWidth={2.5} strokeLinejoin="round" strokeLinecap="round" />
-                </Svg>
-              </View>
-            </View>
-
-            <Text style={styles.subTotal}>{hidden ? "≈ ••••" : `≈ ${total}`}</Text>
+        <View style={styles.farmScene}>
+          <View style={styles.sceneSky}><Text style={styles.sun}>☀️</Text><Text style={styles.cloudOne}>☁️</Text><Text style={styles.cloudTwo}>☁️</Text></View>
+          <View style={styles.sceneHillBack} />
+          <View style={styles.sceneHillFront} />
+          <View style={styles.sceneTitle}><Text style={styles.sceneHeading}>مزرعتك الخضراء</Text><Text style={styles.sceneCaption}>اعتنِ بحيواناتك واجمع منتجاتها</Text></View>
+          <View style={styles.sceneAnimals}>
+            <View style={styles.sceneAnimal}><Text style={styles.animalEmoji}>🐔</Text><Text style={styles.sceneAnimalLabel}>حظيرة الدجاج</Text></View>
+            <View style={styles.sceneAnimal}><Text style={styles.animalEmoji}>🐑</Text><Text style={styles.sceneAnimalLabel}>حظيرة الأغنام</Text></View>
+            <View style={styles.sceneAnimal}><Text style={styles.animalEmoji}>🐄</Text><Text style={styles.sceneAnimalLabel}>حظيرة الأبقار</Text></View>
           </View>
+          <View style={styles.sceneFooter}><Text style={styles.sceneFooterText}>🌳  🌼  🌳  🐝  🌷  🌳</Text></View>
+        </View>
 
-          {/* زر الإيداع */}
-          <Pressable onPress={() => router.push("/receive")} style={({ pressed }) => [styles.deposit, pressed && styles.pressed]}>
-            <Text style={styles.depositText}>إيداع</Text>
-          </Pressable>
-
-          {/* شبكة الإجراءات */}
-          <View style={styles.grid}>
-            {GRID.map((g) => (
-              <Pressable key={g.label} onPress={() => { if (g.route === "refresh") { setRunKey((k) => k + 1); handleRefresh(); } else router.push(g.route as never); }} style={({ pressed }) => [styles.gridItem, pressed && styles.pressed]}>
-                <View style={styles.tile}>
-                  <MaterialIcons name={g.icon} size={26} color={C.text} />
-                </View>
-                <Text style={styles.gridLabel} numberOfLines={1}>{g.label}</Text>
-              </Pressable>
-            ))}
-          </View>
-
-          {/* بانر */}
-          <Pressable onPress={() => router.push("/settings")} style={({ pressed }) => [styles.promo, pressed && styles.pressed]}>
-            <View style={styles.promoIcon}>
-              <MaterialIcons name="bolt" size={30} color={C.yellowDark} />
-            </View>
-            <View style={styles.promoCopy}>
-              <Text style={styles.promoSub}>حماية أعلى لمحفظتك</Text>
-              <Text style={styles.promoTitle}>أكمل إعداد محفظتك وفعّل المصادقة الثنائية</Text>
-            </View>
-            <MaterialIcons name="chevron-left" size={24} color={C.muted} />
-          </Pressable>
-
-          {/* نظرة عامة على المزرعة */}
-          <Pressable onPress={() => router.push("/trade")} style={({ pressed }) => [styles.marketCard, pressed && styles.pressed]}>
-            <View style={styles.farmSummaryHeader}>
-              <Text style={styles.farmSummaryTitle}>🌾 مزرعتي</Text>
-              <MaterialIcons name="chevron-left" size={20} color={C.muted} />
-            </View>
-            <View style={styles.farmSummaryRow}>
-              <View style={styles.farmStat}>
-                <Text style={styles.farmStatValue}>{farmSummary.data?.animalsCount ?? 0}</Text>
-                <Text style={styles.farmStatLabel}>حيوان</Text>
-              </View>
-              <View style={styles.farmStat}>
-                <Text style={[styles.farmStatValue, readyCount > 0 && { color: C.yellow }]}>{readyCount}</Text>
-                <Text style={styles.farmStatLabel}>جاهز للجمع</Text>
-              </View>
-              <View style={styles.farmStat}>
-                <Text style={styles.farmStatValue}>{(farmSummary.data?.totalCollected ?? 0).toFixed(1)}</Text>
-                <Text style={styles.farmStatLabel}>USDT مجموعة</Text>
-              </View>
-            </View>
-          </Pressable>
-          <View style={{ height: 24 }} />
+        <View style={styles.sectionHeader}><View><Text style={styles.sectionTitle}>متجر الحيوانات</Text><Text style={styles.sectionSub}>اختر الحيوان الذي تريد إضافته لمزرعتك</Text></View><Text style={styles.shopIcon}>🛒</Text></View>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filters}>
+          {categories.map((item) => <Pressable key={item} onPress={() => setCategory(item)} style={[styles.filter, category === item && styles.filterActive]}><Text style={[styles.filterText, category === item && styles.filterTextActive]}>{item}</Text></Pressable>)}
         </ScrollView>
 
-        {notice ? (
-          <View style={styles.toast}>
-            <MaterialIcons name="info-outline" size={18} color={C.text} />
-            <Text style={styles.toastText}>{notice}</Text>
-          </View>
-        ) : null}
-      </View>
+        <View style={styles.animalGrid}>
+          {visibleAnimals.map((animal) => (
+            <View key={animal.id} style={styles.animalCard}>
+              <View style={[styles.animalArt, { backgroundColor: animal.tint }]}><Text style={styles.cardAnimalEmoji}>{animal.emoji}</Text><View style={styles.priceTag}><Text style={styles.priceTagText}>${animal.price.toLocaleString("en-US")}</Text></View></View>
+              <View style={styles.animalInfo}><Text style={styles.animalName}>{animal.name}</Text><Text style={styles.animalType}>{animal.kind}</Text><View style={styles.profitRow}><Text style={styles.profitLabel}>إنتاج يومي 3.5%</Text><Text style={styles.profitValue}>${money(animal.daily)}</Text></View><View style={styles.buyButtonDisabled}><Text style={styles.buyButtonText}>سيتم تفعيل الشراء بعد ربط السيرفر</Text></View></View>
+            </View>
+          ))}
+        </View>
+
+        <View style={styles.notice}><MaterialIcons name="info-outline" size={20} color={COLORS.gold} /><Text style={styles.noticeText}>هذه مرحلة واجهة المزرعة. لم يتم تفعيل شراء الحيوانات أو جمع الإنتاج بعد؛ لن يتم خصم أموال أو إضافة أرباح قبل ربط العمليات الآمنة بقاعدة البيانات.</Text></View>
+        <View style={styles.bottomLinks}><Pressable onPress={() => router.push("/assets")} style={styles.bottomLink}><MaterialIcons name="wallet" size={20} color={COLORS.green} /><Text style={styles.bottomLinkText}>الأصول</Text></Pressable><Pressable onPress={() => router.push("/transactions")} style={styles.bottomLink}><MaterialIcons name="receipt-long" size={20} color={COLORS.green} /><Text style={styles.bottomLinkText}>المعاملات</Text></Pressable><Pressable onPress={() => router.push("/support")} style={styles.bottomLink}><MaterialIcons name="support-agent" size={20} color={COLORS.green} /><Text style={styles.bottomLinkText}>الدعم</Text></Pressable></View>
+      </ScrollView>
     </ScreenContainer>
   );
 }
 
-function HeaderIcon({ icon, onPress, dot }: { icon: IconName; onPress: () => void; dot?: boolean }) {
-  return (
-    <Pressable onPress={onPress} hitSlop={8} style={({ pressed }) => [styles.headerIcon, pressed && styles.pressed]}>
-      <MaterialIcons name={icon} size={24} color={C.text} />
-      {dot ? <View style={styles.dot} /> : null}
-    </Pressable>
-  );
-}
-
-const noOutline: any = { outlineStyle: "none", outlineWidth: 0 };
-
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: C.bg },
-  content: { paddingHorizontal: 16, paddingTop: 10, paddingBottom: 24 },
-  pressed: { opacity: 0.65 },
-
-  header: { flexDirection: "row", alignItems: "center", gap: 10 },
-  avatar: { width: 40, height: 40, borderRadius: 20, backgroundColor: C.yellow, alignItems: "center", justifyContent: "center" },
-  search: {
-    flex: 1, height: 42, borderRadius: 21, backgroundColor: C.card, flexDirection: "row", alignItems: "center",
-    paddingHorizontal: 14, gap: 8, overflow: "hidden", minWidth: 0,
-  },
-  searchInput: { flex: 1, minWidth: 0, width: "100%", color: C.text, fontSize: 14, paddingVertical: 0, paddingHorizontal: 0, backgroundColor: "transparent", borderWidth: 0 },
-  headerIcon: { width: 30, height: 40, alignItems: "center", justifyContent: "center" },
-  dot: { position: "absolute", top: 8, right: 2, width: 9, height: 9, borderRadius: 5, backgroundColor: C.yellow },
-
-  totalBlock: { marginTop: 22 },
-  totalLabelRow: { flexDirection: "row", alignItems: "center", gap: 8 },
-  totalLabel: { color: C.muted, fontSize: 14, fontWeight: "700" },
-  totalRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: 8 },
-  amountWrap: { flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 1 },
-  totalValue: { color: C.text, fontSize: 40, fontWeight: "800", letterSpacing: -0.5, flexShrink: 1 },
-  unit: { flexDirection: "row", alignItems: "center" },
-  unitText: { color: C.text, fontSize: 15, fontWeight: "700" },
-  spark: { marginLeft: 4 },
-  subTotal: { color: C.muted, fontSize: 12, marginTop: 6, textAlign: "right" },
-
-  deposit: { height: 54, borderRadius: 27, backgroundColor: C.yellow, alignItems: "center", justifyContent: "center", marginTop: 20 },
-  depositText: { color: C.yellowDark, fontSize: 18, fontWeight: "900" },
-
-  grid: { flexDirection: "row", flexWrap: "wrap", marginTop: 22, rowGap: 16 },
-  gridItem: { width: "25%", alignItems: "center" },
-  tile: {
-    width: 62, height: 62, borderRadius: 18, backgroundColor: C.tile, borderWidth: 1, borderColor: C.border,
-    alignItems: "center", justifyContent: "center", marginBottom: 8,
-  },
-  gridLabel: { color: C.muted, fontSize: 11.5, fontWeight: "600", textAlign: "center" },
-
-  promo: {
-    flexDirection: "row", alignItems: "center", gap: 12, backgroundColor: C.card, borderRadius: 18,
-    padding: 14, marginTop: 22,
-  },
-  promoIcon: { width: 52, height: 52, borderRadius: 16, backgroundColor: C.yellow, alignItems: "center", justifyContent: "center" },
-  promoCopy: { flex: 1 },
-  promoSub: { color: C.muted, fontSize: 11.5, textAlign: "right" },
-  promoTitle: { color: C.text, fontSize: 14, fontWeight: "800", textAlign: "right", marginTop: 4, lineHeight: 20 },
-
-  marketCard: { backgroundColor: C.card, borderRadius: 20, paddingHorizontal: 16, paddingVertical: 16, marginTop: 16 },
-  farmSummaryHeader: { flexDirection: "row-reverse", alignItems: "center", justifyContent: "space-between", marginBottom: 14 },
-  farmSummaryTitle: { color: C.text, fontSize: 15, fontWeight: "900" },
-  farmSummaryRow: { flexDirection: "row-reverse", justifyContent: "space-between" },
-  farmStat: { alignItems: "center", flex: 1 },
-  farmStatValue: { color: C.text, fontSize: 18, fontWeight: "900" },
-  farmStatLabel: { color: C.muted, fontSize: 10.5, marginTop: 4 },
-  tabs: { flexDirection: "row", gap: 22, marginBottom: 12 },
-  tabText: { color: C.muted, fontSize: 15, fontWeight: "600" },
-  tabTextActive: { color: C.text, fontWeight: "900" },
-  marketRow: { minHeight: 62, flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 8 },
-  marketIcon: { width: 34, height: 34, borderRadius: 17 },
-  marketName: { flex: 1 },
-  marketSymbol: { color: C.text, fontWeight: "800", fontSize: 14, textAlign: "right" },
-  marketMeta: { color: C.muted, fontSize: 10.5, marginTop: 2, textAlign: "right" },
-  priceText: { color: C.text, fontSize: 14, fontWeight: "600" },
-  pill: { minWidth: 72, height: 30, borderRadius: 15, alignItems: "center", justifyContent: "center", paddingHorizontal: 8 },
-  pillUp: { backgroundColor: C.yellow },
-  pillDown: { backgroundColor: "rgba(255,92,92,0.2)" },
-  pillText: { fontSize: 13, fontWeight: "800" },
-  pillTextUp: { color: C.yellowDark },
-  pillTextDown: { color: C.red },
-  marketLoading: { color: C.muted, fontSize: 12, textAlign: "center", paddingVertical: 24 },
-
-  toast: {
-    position: "absolute", left: 22, right: 22, bottom: 14, borderRadius: 14, backgroundColor: C.card,
-    borderWidth: 1, borderColor: "rgba(255,230,0,0.4)", padding: 13, flexDirection: "row",
-    alignItems: "center", justifyContent: "center", gap: 8,
-  },
-  toastText: { color: C.text, fontSize: 12, fontWeight: "700" },
+  screen: { flex: 1, backgroundColor: COLORS.bg }, content: { padding: 16, paddingBottom: 34 },
+  topBar: { flexDirection: "row", alignItems: "center", gap: 12, marginBottom: 16 }, iconButton: { width: 42, height: 42, borderRadius: 14, backgroundColor: COLORS.panel, alignItems: "center", justifyContent: "center" },
+  brand: { flex: 1 }, brandTitle: { color: COLORS.cream, fontSize: 22, fontWeight: "900", textAlign: "right" }, brandSub: { color: COLORS.muted, fontSize: 11, textAlign: "right", marginTop: 2 }, avatar: { width: 44, height: 44, borderRadius: 16, backgroundColor: "#D8E7B8", alignItems: "center", justifyContent: "center" },
+  walletCard: { backgroundColor: COLORS.panel, borderRadius: 20, borderWidth: 1, borderColor: COLORS.line, padding: 16, marginBottom: 16 }, walletTop: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" }, walletLabel: { color: COLORS.muted, fontSize: 12, fontWeight: "700" }, walletAmount: { color: COLORS.cream, fontSize: 27, fontWeight: "900", textAlign: "right", marginTop: 9 }, walletActions: { flexDirection: "row", gap: 10, marginTop: 14 }, walletButton: { flex: 1, minHeight: 42, borderRadius: 12, backgroundColor: COLORS.green, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7 }, withdrawButton: { backgroundColor: COLORS.greenDark, borderWidth: 1, borderColor: COLORS.line }, walletButtonText: { color: COLORS.bg, fontSize: 12, fontWeight: "900" },
+  farmScene: { height: 250, borderRadius: 22, overflow: "hidden", backgroundColor: "#B8DCE2", marginBottom: 23, position: "relative", borderWidth: 1, borderColor: COLORS.line }, sceneSky: { ...StyleSheet.absoluteFillObject }, sun: { position: "absolute", right: 24, top: 16, fontSize: 34 }, cloudOne: { position: "absolute", left: 30, top: 30, fontSize: 29 }, cloudTwo: { position: "absolute", left: 145, top: 10, fontSize: 24 }, sceneHillBack: { position: "absolute", left: -40, right: -40, bottom: 52, height: 120, borderRadius: 100, backgroundColor: "#8DBE76", transform: [{ scaleX: 1.2 }] }, sceneHillFront: { position: "absolute", left: -30, right: -30, bottom: -55, height: 170, borderRadius: 120, backgroundColor: "#4E9A58" }, sceneTitle: { position: "absolute", top: 16, left: 14, right: 14, alignItems: "center" }, sceneHeading: { color: "#173D29", fontSize: 20, fontWeight: "900", textShadowColor: "rgba(255,255,255,0.5)", textShadowRadius: 5 }, sceneCaption: { color: "#244D34", fontSize: 11, fontWeight: "700", marginTop: 3 }, sceneAnimals: { position: "absolute", left: 12, right: 12, bottom: 45, flexDirection: "row", justifyContent: "space-around", alignItems: "flex-end" }, sceneAnimal: { alignItems: "center", backgroundColor: "rgba(255,255,255,0.28)", borderRadius: 14, paddingHorizontal: 10, paddingVertical: 5 }, animalEmoji: { fontSize: 42 }, sceneAnimalLabel: { color: "#173D29", fontSize: 9, fontWeight: "900" }, sceneFooter: { position: "absolute", bottom: 7, left: 0, right: 0, alignItems: "center" }, sceneFooterText: { fontSize: 20 },
+  sectionHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }, sectionTitle: { color: COLORS.cream, fontSize: 19, fontWeight: "900", textAlign: "right" }, sectionSub: { color: COLORS.muted, fontSize: 11, textAlign: "right", marginTop: 3 }, shopIcon: { fontSize: 27 }, filters: { gap: 8, paddingBottom: 14 }, filter: { paddingHorizontal: 15, paddingVertical: 8, borderRadius: 20, backgroundColor: COLORS.panel, borderWidth: 1, borderColor: COLORS.line }, filterActive: { backgroundColor: COLORS.green, borderColor: COLORS.green }, filterText: { color: COLORS.muted, fontSize: 11, fontWeight: "700" }, filterTextActive: { color: COLORS.bg },
+  animalGrid: { flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", rowGap: 12 }, animalCard: { width: "48.5%", borderRadius: 17, overflow: "hidden", backgroundColor: COLORS.panel, borderWidth: 1, borderColor: COLORS.line }, animalArt: { height: 112, alignItems: "center", justifyContent: "center", position: "relative" }, cardAnimalEmoji: { fontSize: 58 }, priceTag: { position: "absolute", top: 8, right: 8, borderRadius: 10, backgroundColor: "rgba(25,40,25,0.82)", paddingHorizontal: 9, paddingVertical: 5 }, priceTagText: { color: "#FFFFFF", fontSize: 11, fontWeight: "900" }, animalInfo: { padding: 10 }, animalName: { color: COLORS.cream, fontSize: 13, fontWeight: "900", textAlign: "right" }, animalType: { color: COLORS.muted, fontSize: 10, textAlign: "right", marginTop: 2 }, profitRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: 9 }, profitLabel: { color: COLORS.muted, fontSize: 9 }, profitValue: { color: COLORS.green, fontSize: 11, fontWeight: "900" }, buyButtonDisabled: { marginTop: 10, borderRadius: 9, backgroundColor: COLORS.greenDark, paddingVertical: 8, paddingHorizontal: 4, alignItems: "center" }, buyButtonText: { color: COLORS.muted, fontSize: 9, fontWeight: "700", textAlign: "center" },
+  notice: { flexDirection: "row", gap: 9, alignItems: "flex-start", backgroundColor: "rgba(244,201,93,0.09)", borderColor: "rgba(244,201,93,0.25)", borderWidth: 1, borderRadius: 13, padding: 12, marginTop: 18 }, noticeText: { flex: 1, color: COLORS.muted, fontSize: 10, lineHeight: 17, textAlign: "right" }, bottomLinks: { flexDirection: "row", justifyContent: "space-around", paddingTop: 20 }, bottomLink: { alignItems: "center", gap: 5 }, bottomLinkText: { color: COLORS.muted, fontSize: 10, fontWeight: "700" },
 });
