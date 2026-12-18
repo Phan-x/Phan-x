@@ -44,9 +44,9 @@ const GROUPS: Item[][] = [
     { label: "تأكيد الهوية", icon: "verified-user", route: "/verify-identity" },
   ],
   [
-    { label: "المزرعة", icon: "agriculture", route: "/(tabs)/trade" },
-    { label: "متجر الحيوانات", icon: "storefront", route: "/(tabs)/predict" },
-    { label: "المخزن", icon: "inventory-2", route: "/farm-storage" },
+    { label: "العقود الآجلة", icon: "show-chart", route: "/(tabs)/trade" },
+    { label: "معركة السوق", icon: "flash-on", route: "/(tabs)/trade" },
+    { label: "تجارة الاتجاه", icon: "insights", route: "/(tabs)/trade" },
   ],
   [
     { label: "الإحالة والمكافآت", icon: "card-giftcard", route: "/referral" },
