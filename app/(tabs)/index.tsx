@@ -5,11 +5,10 @@ import { useRouter } from "expo-router";
 import { ScreenContainer } from "@/components/screen-container";
 import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/hooks/use-auth";
-import { AnimalArt, AvatarFlower, BarnIcon, BasketIcon, CoinIcon, GearIcon, GiftIcon, MailIcon, ProductArt, ShopIcon, StarIcon, WorldSprite, type SpriteName } from "@/components/farm-art";
-import WORLD from "@/constants/farm-world.json";
+import { AnimalArt, AvatarFlower, BarnIcon, BasketIcon, CoinIcon, GearIcon, GiftIcon, MailIcon, ProductArt, ShopIcon, StarIcon, WORLD, WorldSprite, type SpriteName } from "@/components/farm-art";
 
 type Cat = "chicken" | "sheep" | "goat" | "cow" | "pig" | "bee";
-const CATS = WORLD.cats as Record<Cat, { name: string; sprite: string; w: number; slots: number[][]; label: number[] }>;
+const CATS = WORLD.cats as unknown as Record<Cat, { name: string; sprite: string; w: number; slots: number[][]; label: number[] }>;
 const CAT_KEYS = Object.keys(CATS) as Cat[];
 const fmt = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 2 });
 const WW = WORLD.W, WH = WORLD.H;
