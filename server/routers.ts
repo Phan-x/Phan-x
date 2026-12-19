@@ -138,14 +138,6 @@ export const appRouter = router({
       return { success: true } as const;
     }),
   }),
-  trade: router({
-    contracts: protectedProcedure.query(({ ctx }) => db.listTradeContracts(ctx.user.id)),
-    startContract: protectedProcedure.input(z.object({ amount: z.number().finite().positive().min(50) })).mutation(({ ctx, input }) => db.startTradeContract({ userId: ctx.user.id, amount: input.amount })),
-    claimDuePayouts: protectedProcedure.mutation(async ({ ctx }) => {
-      const result = await db.processDueTradePayouts(new Date(), { userId: ctx.user.id });
-      return result;
-    }),
-  }),
   farm: router({
     catalog: protectedProcedure.query(() => db.getFarmCatalog()),
     state: protectedProcedure.query(({ ctx }) => db.getFarmState(ctx.user.id)),
@@ -155,35 +147,7 @@ export const appRouter = router({
   wallet: router({
     balances: protectedProcedure.query(({ ctx }) => db.getWalletBalances(ctx.user.id)),
     transactions: protectedProcedure.query(({ ctx }) => db.listTransactions(ctx.user.id)),
-    createDeposit: protectedProcedure.input(requestInput.extend({ paymentMethod: z.string().max(64).optional() })).mutation(({ ctx, input }) => db.createDepositRequest({ userId: ctx.user.id, ...input })),
-    createWithdrawal: protectedProcedure.input(requestInput.extend({ address: z.string().min(20).max(500) })).mutation(async ({ ctx, input }) => {
-      const globalLock = await db.getGlobalWithdrawalLock();
-      // القفل العام للحسابات القديمة فقط (المنشأة قبل التفعيل)؛ الحسابات الجديدة تسحب عادي
-      if (
-        globalLock &&
-        new Date(ctx.user.createdAt).getTime() <= globalLock.lockedAt.getTime() &&
-        !(await db.getGlobalLockExemptIds()).has(ctx.user.id)
-      ) {
-        const d = globalLock.until;
-        const date = `${d.getUTCFullYear()}/${String(d.getUTCMonth() + 1).padStart(2, "0")}/${String(d.getUTCDate()).padStart(2, "0")}`;
-        throw new TRPCError({ code: "FORBIDDEN", message: `السحب متوقف مؤقتاً حتى ${date}.` });
-      }
-      if (ctx.user.withdrawalLocked) {
-        const lock = await db.getUserWithdrawalLockState(ctx.user.id);
-        if (lock.active) {
-          const d = lock.until;
-          const date = d ? `${d.getUTCFullYear()}/${String(d.getUTCMonth() + 1).padStart(2, "0")}/${String(d.getUTCDate()).padStart(2, "0")}` : null;
-          throw new TRPCError({
-            code: "FORBIDDEN",
-            message: date ? `السحب من حسابك مقفل مؤقتاً حتى ${date}.` : "السحب من حسابك مقفل مؤقتاً، تواصل مع الدعم.",
-          });
-        }
-      }
-      if (ctx.user.isBanned) {
-        throw new TRPCError({ code: "FORBIDDEN", message: ctx.user.bannedReason ? `تم حظر هذا الحساب: ${ctx.user.bannedReason}` : "تم حظر هذا الحساب. تواصل مع الدعم." });
-      }
-      return db.createWithdrawalRequest({ userId: ctx.user.id, ...input });
-    }),
+    createDeposit: protectedProcedure.input(requestInput.extend({ currency: z.literal("USDT"), paymentMethod: z.string().max(64).optional() })).mutation(({ ctx, input }) => db.createDepositRequest({ userId: ctx.user.id, ...input })),
     referralStats: protectedProcedure.query(({ ctx }) => db.getReferralStats(ctx.user.id)),
   }),
   admin: router({
