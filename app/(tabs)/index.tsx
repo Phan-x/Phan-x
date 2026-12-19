@@ -1,11 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Animated, Easing, Image, Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Animated, Easing, Image, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useRouter } from "expo-router";
 import { ScreenContainer } from "@/components/screen-container";
 import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/hooks/use-auth";
 import { WalkingAnimal } from "@/components/walking-animal";
-import { AnimalArt, AvatarFlower, BarnIcon, BasketIcon, CoinIcon, GearIcon, GiftIcon, MailIcon, ProductArt, ShopIcon, StarIcon, WORLD, WorldSprite, type SpriteName } from "@/components/farm-art";
+import { AnimalArt, CoinIcon, ProductArt, WORLD } from "@/components/farm-art";
 
 type Cat = "chicken" | "sheep" | "goat" | "cow" | "pig" | "bee";
 const CATS = WORLD.cats as unknown as Record<Cat, { name: string; sprite: string; w: number; slots: number[][]; label: number[] }>;
@@ -14,10 +14,46 @@ const fmt = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 2 
 const WW = WORLD.W, WH = WORLD.H;
 const pts = (a: number[][]) => a.map((p) => p.join(",")).join(" ");
 
-/* خلفية المشهد: لوحة المزرعة نفسها (بلا واجهة ولا حيوانات) + هامش ضبابي أعلى وأسفل ليملأ الشاشة الطولية */
-const BG = require("../../assets/farm/world_bg.jpg");
-const PAD = 260;                 // ارتفاع الهامش الضبابي (إحداثيات العالم) أعلى وأسفل اللوحة
-const WP = WH + PAD * 2;
+/* خلفية المشهد: لوحة المزرعة الأفقية (1672×941) بلا واجهة ولا حيوانات */
+const BG = require("../../assets/farm/world_land.jpg");
+
+/* أزرار الواجهة المقصوصة من التصميم: [x0, y0, x1, y1] بإحداثيات الصورة 1672×941، مع هامش قص 3px */
+const UI = {
+  avatar: { src: require("../../assets/farm/ui/avatar.png"), b: [31, 16, 151, 126], side: "L" },
+  trophy: { src: require("../../assets/farm/ui/trophy.png"), b: [1353, 22, 1433, 99], side: "R" },
+  mail: { src: require("../../assets/farm/ui/mail.png"), b: [1457, 22, 1537, 99], side: "R" },
+  gear: { src: require("../../assets/farm/ui/gear.png"), b: [1561, 22, 1641, 99], side: "R" },
+  tasks: { src: require("../../assets/farm/ui/tasks.png"), b: [30, 158, 140, 236], side: "L" },
+  tasksLabel: { src: require("../../assets/farm/ui/tasks_label.png"), b: [24, 236, 190, 291], side: "L" },
+  giftProg: { src: require("../../assets/farm/ui/gift_prog.png"), b: [30, 318, 140, 398], side: "L" },
+  sideGift: { src: require("../../assets/farm/ui/side_gift.png"), b: [1559, 399, 1654, 488], side: "R" },
+  sideFriends: { src: require("../../assets/farm/ui/side_friends.png"), b: [1559, 502, 1654, 591], side: "R" },
+  sideDeal: { src: require("../../assets/farm/ui/side_deal.png"), b: [1559, 604, 1654, 693], side: "R" },
+  barn: { src: require("../../assets/farm/ui/b_barn.png"), b: [1059, 807, 1191, 924], side: "R" },
+  storage: { src: require("../../assets/farm/ui/b_storage.png"), b: [1214, 807, 1346, 924], side: "R" },
+  wallet: { src: require("../../assets/farm/ui/b_wallet.png"), b: [1369, 807, 1501, 924], side: "R" },
+  basket: { src: require("../../assets/farm/ui/b_basket.png"), b: [1522, 807, 1654, 924], side: "R" },
+  shop: { src: require("../../assets/farm/ui/shop.png"), b: [32, 772, 197, 923], side: "L" },
+} as const;
+type UIKey = keyof typeof UI;
+const IMG = {
+  pill: require("../../assets/farm/ui/pill_slice.png"),
+  coin: require("../../assets/farm/ui/coin.png"), cash: require("../../assets/farm/ui/cash.png"), token: require("../../assets/farm/ui/token.png"),
+  star: require("../../assets/farm/ui/star.png"),
+  plus: require("../../assets/farm/ui/plus.png"), plus2: require("../../assets/farm/ui/plus2.png"), plus3: require("../../assets/farm/ui/plus3.png"),
+};
+const DESIGN_W = 1672, DESIGN_H = 941;
+const INK = "#6B4423";
+
+/** قفل الاتجاه الأفقي على الويب (يتطلب ضغطة من المستخدم + ملء الشاشة في أغلب المتصفحات). */
+async function lockLandscape(withFullscreen: boolean) {
+  if (Platform.OS !== "web" || typeof document === "undefined") return;
+  try {
+    const el: any = document.documentElement;
+    if (withFullscreen && !document.fullscreenElement && el.requestFullscreen) await el.requestFullscreen();
+    await (screen as any).orientation?.lock?.("landscape");
+  } catch { /* غير مدعوم: تبقى رسالة التدوير */ }
+}
 
 /** نحل يطير حول الخلية عند شراء خلية نحل. */
 function FlyingBee({ cx, cy, sc, seed }: { cx: number; cy: number; sc: number; seed: number }) {
@@ -63,6 +99,41 @@ function FloatText({ text, x, y, onDone }: { text: string; x: number; y: number;
   );
 }
 
+/* ---------- عناصر الواجهة (خارج المكوّن الرئيسي كي لا تُعاد إنشاؤها مع كل تحديث) ---------- */
+type G = { u: number; bw: number; bh: number };
+const px = (x: number, side: "L" | "R", u: number, bw: number) => (side === "L" ? x * u : bw - (DESIGN_W - x) * u);
+const py = (y: number, u: number, bh: number) => (y > DESIGN_H / 2 ? bh - (DESIGN_H - y) * u : y * u);
+
+function Btn({ u, bw, bh, k, onPress, badge, children }: G & { k: UIKey; onPress: () => void; badge?: React.ReactNode; children?: React.ReactNode }) {
+  const { src, b, side } = UI[k]; const [x0, y0, x1, y1] = b;
+  return (
+    <Pressable onPress={onPress} style={({ pressed }) => ({ position: "absolute", left: px(x0 + 3, side, u, bw), top: py(y0 + 3, u, bh), width: (x1 - x0 - 6) * u, height: (y1 - y0 - 6) * u, transform: [{ scale: pressed ? 0.94 : 1 }] })}>
+      <Image source={src} resizeMode="stretch" style={{ width: "100%", height: "100%" }} />
+      {children}{badge}
+    </Pressable>
+  );
+}
+function At({ u, bw, bh, src, x, y, w, h, side = "L" }: G & { src: any; x: number; y: number; w: number; h: number; side?: "L" | "R" }) {
+  return <Image source={src} resizeMode="stretch" pointerEvents="none" style={{ position: "absolute", left: px(x, side, u, bw), top: py(y, u, bh), width: w * u, height: h * u }} />;
+}
+function Pill({ u, bw, bh, x0, x1 }: G & { x0: number; x1: number; value?: string }) {
+  return (
+    <View pointerEvents="none" style={{ position: "absolute", left: px(x0, "L", u, bw), top: py(33, u, bh), width: (x1 - x0) * u, height: 43 * u, borderRadius: 22 * u, overflow: "hidden", borderWidth: 1.5, borderColor: "#B98A45" }}>
+      <Image source={IMG.pill} resizeMode="stretch" style={{ width: "100%", height: "100%" }} />
+    </View>
+  );
+}
+function Num({ u, bw, bh, cx, value }: G & { cx: number; value: string }) {
+  return <Text pointerEvents="none" numberOfLines={1} style={{ position: "absolute", left: px(cx - 50, "L", u, bw), top: py(33, u, bh), width: 100 * u, height: 43 * u, lineHeight: 43 * u, textAlign: "center", fontSize: 30 * u, fontWeight: "900", color: INK }}>{value}</Text>;
+}
+function Plus({ u, bw, bh, src, x, onPress }: G & { src: any; x: number; onPress: () => void }) {
+  return (
+    <Pressable onPress={onPress} style={{ position: "absolute", left: px(x, "L", u, bw), top: py(27, u, bh), width: 54 * u, height: 54 * u }}>
+      <Image source={src} resizeMode="stretch" style={{ width: "100%", height: "100%" }} />
+    </Pressable>
+  );
+}
+
 export default function FarmScreen() {
   const { user } = useAuth();
   const router = useRouter();
@@ -88,12 +159,20 @@ export default function FarmScreen() {
     onError: (e) => setToast(`تعذر الجمع: ${e.message}`),
   });
 
-  // مقياس العالم: اللوحة بهامشها تملأ ارتفاع الشاشة، والعرض الزائد بالتمرير الأفقي
-  const sc = Math.max(box.h / WP, box.w / WW);
+  // مقياس العالم: اللوحة تغطي الشاشة بالكامل (cover) وتتمركز؛ الزائد يُقصّ أو يُمرَّر أفقيًا
+  const sc = Math.max(box.h / WH, box.w / WW);
   const worldW = WW * sc;
   const worldH = WH * sc;
-  const oy = (box.h - WP * sc) / 2 + PAD * sc;   // موضع اللوحة الأصلية داخل الشاشة
-  const chipScale = Math.min(1, Math.max(0.85, sc * 2));
+  const oy = (box.h - worldH) / 2;
+  // مقياس الواجهة: التصميم الأصلي 1672×941
+  const portrait = box.w < box.h;
+  const u = Math.min(box.h / DESIGN_H, box.w / (portrait ? 1100 : DESIGN_W));
+  const [dismissed, setDismissed] = useState(false);
+  useEffect(() => {
+    if (Platform.OS !== "web") return;
+    lockLandscape(false);
+    return () => { try { (screen as any).orientation?.unlock?.(); } catch { /* ignore */ } };
+  }, []);
   const animals: any[] = state.data?.animals ?? [];
   const productions: any[] = state.data?.productions ?? [];
   const pending = useMemo(() => productions.filter((p) => !p.collectedAt), [productions]);
@@ -150,60 +229,85 @@ export default function FarmScreen() {
       <View style={s.field} onLayout={(e) => { const { width, height } = e.nativeEvent.layout; setBox({ w: width, h: height }); }}>
         <ScrollView ref={scroller} horizontal showsHorizontalScrollIndicator={false} bounces={false}
           contentContainerStyle={{ width: worldW, height: box.h }}
-          onContentSizeChange={() => { if (!didCenter.current && worldW > box.w) { didCenter.current = true; scroller.current?.scrollTo({ x: Math.max(0, Math.min(worldW - box.w, 540 * sc - box.w / 2)), animated: false }); } }}>
+          onContentSizeChange={() => { if (!didCenter.current && worldW > box.w) { didCenter.current = true; scroller.current?.scrollTo({ x: (worldW - box.w) / 2, animated: false }); } }}>
           <View style={{ width: worldW, height: box.h }}>
             <View style={{ position: "absolute", left: 0, top: oy, width: worldW, height: worldH }}>
-            <Image source={BG} resizeMode="stretch" style={{ position: "absolute", left: 0, top: -PAD * sc, width: worldW, height: WP * sc }} />
-            {items}
-            {floats.map((f) => <FloatText key={f.id} text={f.text} x={f.x} y={f.y} onDone={() => setFloats((l) => l.filter((q) => q.id !== f.id))} />)}
+              <Image source={BG} resizeMode="stretch" style={{ position: "absolute", left: 0, top: 0, width: worldW, height: worldH }} />
+              {items}
+              {floats.map((f) => <FloatText key={f.id} text={f.text} x={f.x} y={f.y} onDone={() => setFloats((l) => l.filter((q) => q.id !== f.id))} />)}
             </View>
           </View>
         </ScrollView>
 
         {toast ? <View style={[s.errBar, { top: undefined, bottom: 100, left: 12, right: 12 }]}><Text style={s.errBarText}>{toast}</Text></View> : null}
         {state.error ? <View style={s.errBar}><Text style={s.errBarText}>تعذر تحميل المزرعة: {state.error.message}</Text></View> : null}
-        {/* ===== الشريط العلوي ===== */}
-        <View style={s.topBar} pointerEvents="box-none">
-          <Pressable onPress={() => router.push("/(tabs)/profile")} style={s.avatar}><AvatarFlower size={44} /></Pressable>
-          <View style={s.levelPill}>
-            <View style={s.levelStar}><StarIcon size={30} /><Text style={s.levelNum}>{level}</Text></View>
-            <View style={s.barBg}><View style={[s.barFill, { width: `${Math.max(6, prog * 100)}%` }]} /><Text style={s.barText}>{animals.length % 3} / 3</Text></View>
-          </View>
-          <View style={[s.pill, { flex: 1 }]}>
-            <CoinIcon size={28} /><Text style={s.pillText}>{fmt(coins)}</Text>
-            <Pressable onPress={() => router.push("/receive")} style={s.plus}><Text style={s.plusText}>+</Text></Pressable>
-          </View>
-        </View>
-        <View style={s.topRight} pointerEvents="box-none">
-          <MiniBtn icon={<MailIcon size={30} />} onPress={() => router.push("/notifications")} />
-          <MiniBtn icon={<GearIcon size={30} />} onPress={() => router.push("/settings")} />
+
+        {/* ===== الواجهة: مقصوصة من التصميم ومطابقة له ===== */}
+        <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
+          {/* موضع أفقي: L من اليسار، R من اليمين (تبقى الأزرار ملاصقة للحواف على الشاشات العريضة) */}
+          {(() => {
+            const X = (x: number, side: "L" | "R" = "L") => px(x, side, u, box.w);
+            const Y = (y: number) => py(y, u, box.h);
+            const G = { u, bw: box.w, bh: box.h };
+            const barX0 = 205, barX1 = 410;
+            return (
+              <>
+                {/* الشريط العلوي: عملات، كاش، نقاط المتجر */}
+                <Pill {...G} x0={540} x1={700} value="" /><At {...G} src={IMG.coin} x={499} y={11} w={82} h={85} /><Num {...G} cx={622} value={fmt(coins)} />
+                <Plus {...G} src={IMG.plus} x={673} onPress={() => router.push("/receive")} />
+                <Pill {...G} x0={800} x1={949} value="" /><At {...G} src={IMG.cash} x={746} y={14} w={90} h={84} /><Num {...G} cx={879} value={String(pending.length)} />
+                <Plus {...G} src={IMG.plus2} x={922} onPress={() => router.push("/(tabs)/storage")} />
+                <Pill {...G} x0={1060} x1={1217} value="" /><At {...G} src={IMG.token} x={1020} y={12} w={84} h={82} /><Num {...G} cx={1143} value={String(animals.length)} />
+                <Plus {...G} src={IMG.plus3} x={1190} onPress={() => router.push("/(tabs)/store")} />
+
+                {/* المستوى */}
+                <View pointerEvents="none" style={{ position: "absolute", left: X(barX0), top: Y(32), width: (barX1 - barX0) * u, height: 46 * u, borderRadius: 23 * u, backgroundColor: "#C7C3B8", borderWidth: 2.5 * u, borderColor: "#EEF0E8", overflow: "hidden", justifyContent: "center" }}>
+                  <View style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: `${Math.max(14, prog * 100)}%`, backgroundColor: "#34C4F9" }} />
+                  <Text style={{ textAlign: "center", fontSize: 26 * u, fontWeight: "900", color: "#fff", textShadowColor: "rgba(60,70,80,0.9)", textShadowRadius: 3, textShadowOffset: { width: 0, height: 1 }, paddingLeft: 30 * u }}>{animals.length % 3} / 3</Text>
+                </View>
+                <At {...G} src={IMG.star} x={152} y={8} w={86} h={85} />
+                <Text pointerEvents="none" style={{ position: "absolute", left: X(152), top: Y(8), width: 86 * u, height: 85 * u, lineHeight: 85 * u, textAlign: "center", fontSize: 38 * u, fontWeight: "900", color: "#fff", textShadowColor: "#1D5FA8", textShadowRadius: 3, textShadowOffset: { width: 0, height: 1.5 } }}>{level}</Text>
+
+                <Btn {...G} k="avatar" onPress={() => router.push("/(tabs)/profile")} />
+                <Btn {...G} k="trophy" onPress={() => setTasksOpen(true)} />
+                <Btn {...G} k="mail" onPress={() => router.push("/notifications")} />
+                <Btn {...G} k="gear" onPress={() => router.push("/menu")} />
+
+                {/* يسار: المهام */}
+                <Btn {...G} k="tasks" onPress={() => setTasksOpen(true)} badge={done < 3 ? <View style={[s.alert, { top: -4 * u, right: -4 * u, width: 34 * u, height: 34 * u, borderRadius: 17 * u }]}><Text style={[s.alertText, { fontSize: 22 * u }]}>!</Text></View> : undefined} />
+                <Btn {...G} k="tasksLabel" onPress={() => setTasksOpen(true)} />
+                <Btn {...G} k="giftProg" onPress={() => setTasksOpen(true)} />
+                <View pointerEvents="none" style={{ position: "absolute", left: X(27), top: Y(397), width: 113 * u, height: 40 * u, borderRadius: 14 * u, backgroundColor: "#FBEBC4", borderWidth: 2 * u, borderColor: "#D9A859", alignItems: "center", justifyContent: "center" }}>
+                  <Text style={{ fontSize: 28 * u, fontWeight: "900", color: INK }}>{done}/3</Text>
+                </View>
+
+                {/* يمين: أزرار جانبية */}
+                <Btn {...G} k="sideGift" onPress={() => router.push("/referral")} />
+                <Btn {...G} k="sideFriends" onPress={() => router.push("/referral")} />
+                <Btn {...G} k="sideDeal" onPress={() => router.push("/send")} />
+
+                {/* أسفل */}
+                <Btn {...G} k="shop" onPress={() => router.push("/(tabs)/store")} />
+                <Btn {...G} k="barn" onPress={() => setOpenCat("chicken")} />
+                <Btn {...G} k="storage" onPress={() => router.push("/(tabs)/storage")} />
+                <Btn {...G} k="wallet" onPress={() => router.push("/(tabs)/assets")} />
+                <Btn {...G} k="basket" onPress={() => { lastPos.current = { x: box.w / 2, y: box.h / 2 }; pending.forEach((p) => collect.mutate({ productionId: p.id })); }}
+                  badge={pending.length ? <View style={[s.badge, { top: -6 * u, right: -6 * u, minWidth: 34 * u, height: 34 * u, borderRadius: 17 * u }]}><Text style={[s.badgeText, { fontSize: 20 * u }]}>{pending.length}</Text></View> : undefined} />
+              </>
+            );
+          })()}
         </View>
 
-        {/* ===== يسار: المهام ===== */}
-        <View style={s.leftCol} pointerEvents="box-none">
-          <Pressable onPress={() => setTasksOpen(true)} style={s.taskBtn}>
-            <GiftIcon size={34} />
-            {pending.length === 0 && done < 3 ? <View style={s.alert}><Text style={s.alertText}>!</Text></View> : null}
-            <Text style={s.taskLabel}>مهام جديدة</Text>
-            <Text style={s.taskCount}>{done}/3</Text>
-          </Pressable>
-          {pending.length > 0 ? (
-            <View style={s.readyChip}><ProductArt type={pending[0].productType} size={22} /><Text style={s.readyText}>{pending.length} جاهز للجمع</Text></View>
-          ) : null}
-        </View>
-
-        {/* ===== أسفل ===== */}
-        <View style={s.bottomRow} pointerEvents="box-none">
-          <Pressable onPress={() => router.push("/(tabs)/store")} style={s.shopBtn}>
-            <ShopIcon size={58} /><Text style={s.shopLabel}>المتجر</Text>
-          </Pressable>
-          <View style={s.bottomGroup}>
-            <LabelBtn icon={<BarnIcon size={40} />} label="الحظيرة" onPress={() => setOpenCat("chicken")} />
-            <LabelBtn icon={<BasketIcon size={40} />} label="المخزن" onPress={() => router.push("/(tabs)/storage")} badge={pending.length || undefined} />
-            <LabelBtn icon={<CoinIcon size={38} />} label="المحفظة" onPress={() => router.push("/(tabs)/assets")} />
-            <LabelBtn icon={<GearIcon size={36} />} label="القائمة" onPress={() => router.push("/menu")} />
+        {/* ===== رسالة تدوير الجوال ===== */}
+        {portrait && !dismissed ? (
+          <View style={s.rotate}>
+            <Text style={s.rotateIcon}>📱↻</Text>
+            <Text style={s.rotateTitle}>دوّر جوالك للوضع الأفقي</Text>
+            <Text style={s.rotateSub}>المزرعة مصممة للعب بالعرض</Text>
+            {Platform.OS === "web" ? <Pressable onPress={() => lockLandscape(true)} style={s.buyNow}><Text style={s.collectText}>ابدأ اللعب بالعرض (ملء الشاشة)</Text></Pressable> : null}
+            <Pressable onPress={() => setDismissed(true)} hitSlop={10}><Text style={s.rotateSkip}>المتابعة بالوضع العمودي</Text></Pressable>
           </View>
-        </View>
+        ) : null}
       </View>
 
       {/* ===== نافذة الحظيرة ===== */}
@@ -255,21 +359,14 @@ export default function FarmScreen() {
   );
 }
 
-function MiniBtn({ icon, onPress }: { icon: React.ReactNode; onPress: () => void }) {
-  return <Pressable onPress={onPress} style={({ pressed }) => [s.mini, pressed && { transform: [{ scale: 0.94 }] }]}>{icon}</Pressable>;
-}
-function LabelBtn({ icon, label, onPress, badge }: { icon: React.ReactNode; label: string; onPress: () => void; badge?: number }) {
-  return (
-    <Pressable onPress={onPress} style={({ pressed }) => [s.lbtn, pressed && { transform: [{ scale: 0.94 }] }]}>
-      {icon}<Text style={s.lbtnText}>{label}</Text>
-      {badge ? <View style={s.badge}><Text style={s.badgeText}>{badge}</Text></View> : null}
-    </Pressable>
-  );
-}
-
 const CREAM = "#F8E3B3", EDGE = "#D9A859", BROWN = "#7A4A1E";
 const s = StyleSheet.create({
   field: { flex: 1, backgroundColor: "#6DB83F", overflow: "hidden" },
+  rotate: { ...StyleSheet.absoluteFillObject, backgroundColor: "rgba(40,28,10,0.92)", alignItems: "center", justifyContent: "center", gap: 12, zIndex: 999999, padding: 24 },
+  rotateIcon: { fontSize: 54, color: "#fff" },
+  rotateTitle: { fontSize: 22, fontWeight: "900", color: "#FFE9B8", textAlign: "center" },
+  rotateSub: { fontSize: 14, color: "#E8D3A4", textAlign: "center" },
+  rotateSkip: { fontSize: 12, color: "#C9B88A", textDecorationLine: "underline", marginTop: 6 },
   errBar: { position: "absolute", top: 120, left: 100, right: 70, backgroundColor: "#FDE8E4", borderColor: "#E5352B", borderWidth: 1.5, borderRadius: 10, padding: 8, zIndex: 99999 },
   errBarText: { color: "#8E1F18", fontSize: 11, fontWeight: "800", textAlign: "right" },
   bubble: { width: 30, height: 30, borderRadius: 15, backgroundColor: "#fff", borderWidth: 2, borderColor: "#F3B63F", alignItems: "center", justifyContent: "center" },
