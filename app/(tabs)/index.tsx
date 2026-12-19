@@ -164,6 +164,7 @@ export default function FarmScreen() {
   const worldW = WW * sc;
   const worldH = WH * sc;
   const oy = (box.h - worldH) / 2;
+  const chipScale = Math.min(1, Math.max(0.85, sc * 2));
   // مقياس الواجهة: التصميم الأصلي 1672×941
   const portrait = box.w < box.h;
   const u = Math.min(box.h / DESIGN_H, box.w / (portrait ? 1100 : DESIGN_W));
