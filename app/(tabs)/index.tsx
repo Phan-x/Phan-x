@@ -6,6 +6,7 @@ import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/hooks/use-auth";
 import { WalkingAnimal } from "@/components/walking-animal";
 import { AnimalArt, CoinIcon, ProductArt, WORLD } from "@/components/farm-art";
+import { PenScreen } from "@/components/pen-screen";
 
 type Cat = "chicken" | "sheep" | "goat" | "cow" | "pig" | "bee";
 const CATS = WORLD.cats as unknown as Record<Cat, { name: string; sprite: string; w: number; slots: number[][]; label: number[] }>;
@@ -311,41 +312,15 @@ export default function FarmScreen() {
         ) : null}
       </View>
 
-      {/* ===== نافذة الحظيرة ===== */}
-      <Modal visible={!!openCat} transparent animationType="slide" onRequestClose={() => setOpenCat(null)}>
-        <View style={s.modalBg}><View style={s.modal}>
-          {(() => {
-            if (!openCat) return null;
-            const c = CATS[openCat];
-            const list = animals.filter((a) => a.animalType === openCat);
-            return (<>
-              <View style={s.modalHead}><Text style={s.modalTitle}>{c.name}</Text><Pressable onPress={() => setOpenCat(null)} style={s.close}><Text style={s.closeText}>×</Text></Pressable></View>
-              <View style={s.tabs}>
-                {CAT_KEYS.map((k) => (
-                  <Pressable key={k} onPress={() => setOpenCat(k)} style={[s.tab, k === openCat && s.tabOn]}>
-                    <Text style={[s.tabText, k === openCat && s.tabTextOn]}>{CATS[k].name.replace("حظيرة ", "").replace("منطقة ", "")} ({animals.filter((a) => a.animalType === k).length})</Text>
-                  </Pressable>
-                ))}
-              </View>
-              {list.length === 0 ? <><Text style={s.empty}>لا حيوانات هنا بعد.</Text><Pressable style={s.buyNow} onPress={() => { setOpenCat(null); router.push("/(tabs)/store"); }}><Text style={s.collectText}>الذهاب إلى المتجر</Text></Pressable></> : list.map((a) => {
-                const prod = pendingByAnimal.get(a.id);
-                const rem = Math.max(0, new Date(a.nextProductionAt).getTime() - now);
-                return (
-                  <View key={a.id} style={s.row}>
-                    <AnimalArt type={openCat} size={48} />
-                    <View style={{ flex: 1 }}>
-                      <Text style={s.rowTitle}>{a.displayName} #{a.id}</Text>
-                      <Text style={s.rowMeta}>{prod ? `جاهز: ${prod.productName}` : rem > 0 ? `الإنتاج بعد ${Math.floor(rem / 3600000)}س ${Math.floor((rem % 3600000) / 60000)}د` : "جارٍ التحديث"}</Text>
-                    </View>
-                    {prod ? <Pressable disabled={collect.isPending} onPress={() => { lastPos.current = { x: box.w / 2, y: box.h / 2 }; collect.mutate({ productionId: prod.id }); }} style={s.collect}><Text style={s.collectText}>اجمع +{Number(prod.amount).toFixed(2)}</Text></Pressable> : <Text style={s.rowMeta}>قيد الإنتاج</Text>}
-                  </View>
-                );
-              })}
-              <Text style={s.note}>الإنتاج يُحسب على السيرفر ولا يضيع إن لم تجمعه. العملات للعب فقط.</Text>
-            </>);
-          })()}
-        </View></View>
-      </Modal>
+      {/* ===== نافذة الحظيرة (التصميم الجديد: components/pen-screen.tsx) ===== */}
+      <PenScreen
+        visible={!!openCat}
+        cat={openCat}
+        onCat={(c) => setOpenCat(c)}
+        onClose={() => setOpenCat(null)}
+        onStore={() => { setOpenCat(null); router.push("/(tabs)/store"); }}
+        onTopUp={() => { setOpenCat(null); router.push("/receive"); }}
+      />
 
       {/* ===== نافذة المهام ===== */}
       <Modal visible={tasksOpen} transparent animationType="fade" onRequestClose={() => setTasksOpen(false)}>
