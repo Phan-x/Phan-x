@@ -63,6 +63,8 @@ export default function SettingsScreen() {
               thumbColor={twoFactor ? P.accent : "#FFFFFF"}
             />
           </View>
+          <Row label={locale === "ar" ? "تغيير كلمة المرور" : "Change password"} onPress={() => router.push("/change-password" as never)} />
+          <Row label={locale === "ar" ? "سجل العمليات" : "Transaction history"} onPress={() => router.push("/transactions" as never)} />
           <Row label={t("notifications")} value={t("notificationsSub")} onPress={() => router.push("/notifications")} />
           <Row label={t("currency")} value={`${currencyInfo.code} · ${currencyInfo.name}`} onPress={() => router.push("/currency")} />
           <Row label={t("language")} value={locale === "ar" ? t("arabic") : t("english")} onPress={() => router.push("/language")} accent />
