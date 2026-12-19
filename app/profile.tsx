@@ -2,7 +2,7 @@
  * «ملفي الشخصي» — صفحة الملف الشخصي الجديدة للمزرعة.
  * تحلّ محل صفحة الأمان القديمة وتُفتح من زر صورة الولد في شاشة المزرعة.
  * كل القيم حقيقية: الذهب (COIN) من حالة المزرعة، USDT من المحفظة، المستوى والإنجازات من حيوانات اللاعب ومنتجاته،
- * والاسم/الصورة من جدول player_profiles. لا أرصدة وهمية ولا عمليات شحن/سحب هنا؛ زر (+) يفتح صفحة الإيداع الحالية فقط.
+ * والاسم/الصورة محفوظان محلياً على الجهاز فقط (بدون ضغط على السيرفر). لا أرصدة وهمية ولا عمليات شحن/سحب هنا؛ زر (+) يفتح صفحة الإيداع الحالية فقط.
  */
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
@@ -14,6 +14,7 @@ import { useRouter } from "expo-router";
 import { ScreenContainer } from "@/components/screen-container";
 import { useAuth } from "@/hooks/use-auth";
 import { trpc } from "@/lib/trpc";
+import { DEFAULT_LOCAL_PROFILE, getLocalProfile, setLocalProfile, type LocalProfile } from "@/lib/local-profile";
 import { useTranslation } from "@/lib/_core/i18n";
 import {
   AVATAR_DATA_MAX_CHARS, computeAchievements, levelFromAnimals, sanitizeNickname,
@@ -208,11 +209,12 @@ export default function ProfileScreen() {
   const utils = trpc.useUtils();
   const { width } = useWindowDimensions();
 
-  const profileQ = trpc.profile.get.useQuery(undefined, { enabled: !!user });
   const farmQ = trpc.farm.state.useQuery(undefined, { enabled: !!user, refetchInterval: 15000 });
   const balQ = trpc.wallet.balances.useQuery(undefined, { enabled: !!user, refetchInterval: 30000 });
   const notifQ = trpc.notifications.list.useQuery(undefined, { enabled: !!user, refetchInterval: 30000 });
-  const update = trpc.profile.update.useMutation();
+  const [profile, setProfile] = useState<LocalProfile>(DEFAULT_LOCAL_PROFILE);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { let on = true; getLocalProfile(user?.id).then((p) => { if (on) setProfile(p); }); return () => { on = false; }; }, [user?.id]);
 
   const [toast, setToast] = useState<{ text: string; bad?: boolean } | null>(null);
   const [nameOpen, setNameOpen] = useState(false);
@@ -233,7 +235,7 @@ export default function ProfileScreen() {
   const gold = Number(farmQ.data?.wallet ?? 0);
   const usdt = Number((balQ.data ?? []).find((b: any) => b.currency === "USDT")?.amount ?? 0);
   const unread = ((notifQ.data ?? []) as any[]).filter((n) => !n.read).length;
-  const nickname = profileQ.data?.nickname || user?.name || T.defaultName;
+  const nickname = profile.nickname || user?.name || T.defaultName;
 
   const wide = width >= 700;
   const frameW = Math.min(width - 16, 1000);
@@ -247,16 +249,16 @@ export default function ProfileScreen() {
     const clean = sanitizeNickname(draft);
     if (!clean) return setDraftErr(T.nameBad);
     try {
-      await update.mutateAsync({ nickname: clean });
-      await utils.profile.get.invalidate();
+      setBusy(true);
+      setProfile(await setLocalProfile(user?.id, { nickname: clean }));
       setNameOpen(false); setToast({ text: T.nameOk });
     } catch (e) { setDraftErr((e as any)?.message ?? T.fail); }
+    finally { setBusy(false); }
   };
 
   const choosePreset = async (key: AvatarKey) => {
     try {
-      await update.mutateAsync({ avatarKey: key });
-      await utils.profile.get.invalidate();
+      setProfile(await setLocalProfile(user?.id, { avatarKey: key }));
       setAvatarOpen(false); setToast({ text: T.avatarOk });
     } catch (e) { fail(e); }
   };
@@ -264,8 +266,7 @@ export default function ProfileScreen() {
     setUploading(true);
     try {
       const data = await pickWebImage();
-      await update.mutateAsync({ avatarKey: "custom", avatarData: data });
-      await utils.profile.get.invalidate();
+      setProfile(await setLocalProfile(user?.id, { avatarKey: "custom", avatarData: data }));
       setAvatarOpen(false); setToast({ text: T.avatarOk });
     } catch (e: any) {
       if (e?.message !== "cancel") fail(e?.message === "big" ? { message: "حجم الصورة كبير" } : e);
@@ -276,8 +277,17 @@ export default function ProfileScreen() {
   const saveProgress = async () => {
     setSaving(true);
     try {
-      const snap = await utils.profile.snapshot.fetch(undefined, { staleTime: 0 });
-      await Promise.all([utils.farm.state.invalidate(), utils.wallet.balances.invalidate(), utils.profile.get.invalidate()]);
+      const [fs, bs] = await Promise.all([farmQ.refetch(), balQ.refetch()]);
+      const fd: any = fs.data ?? farmQ.data, bd: any[] = (bs.data ?? balQ.data ?? []) as any[];
+      if (!fd) throw new Error(T.loadErr);
+      const prods: any[] = fd.productions ?? [];
+      const snap = {
+        app: "CwaAX Farm", version: 1, generatedAt: new Date().toISOString(),
+        player: { id: user?.id, nickname: profile.nickname ?? user?.name ?? null },
+        balances: bd.map((b) => ({ currency: b.currency, amount: String(b.amount) })),
+        animals: (fd.animals ?? []).map((a: any) => ({ id: a.id, type: a.animalType, name: a.displayName, product: a.productName, purchasePrice: String(a.purchasePrice), dailyRate: String(a.dailyRate), purchasedAt: a.purchasedAt, nextProductionAt: a.nextProductionAt })),
+        productions: { total: prods.length, collected: prods.filter((x) => x.collectedAt).length, pending: prods.filter((x) => !x.collectedAt).length },
+      };
       const json = JSON.stringify(snap, null, 2);
       const stamp = new Date().toISOString().slice(0, 10);
       if (Platform.OS === "web") { downloadJson(`farm-backup-${stamp}.json`, json); setToast({ text: T.saved }); }
@@ -287,13 +297,13 @@ export default function ProfileScreen() {
   };
 
   const achText = (a: Achievement) => (locale === "en" ? { ...a, ...ACH_EN[a.id] } : a);
-  const loadFailed = (farmQ.isError || balQ.isError || profileQ.isError) && !farmQ.data;
+  const loadFailed = (farmQ.isError || balQ.isError) && !farmQ.data;
 
   /* ----- الأقسام ----- */
   const avatarBlock = (
     <View style={{ width: "100%" }}>
       <View style={[st.avatarFrame, { aspectRatio: wide ? 1.25 : 1.35 }]}>
-        <Avatar profile={profileQ.data} radius={16} />
+        <Avatar profile={profile} radius={16} />
       </View>
       <Press onPress={() => setAvatarOpen(true)} label={T.chooseAvatar} style={[st.cameraBtn, { width: 58 * k, height: 58 * k, right: -8, bottom: 52 * k }]}>
         <Image source={A.camera} resizeMode="contain" style={{ width: "100%", height: "100%" }} />
@@ -395,7 +405,7 @@ export default function ProfileScreen() {
             {loadFailed ? (
               <View style={st.errBox}>
                 <Text style={st.errText}>{T.loadErr}</Text>
-                <Press onPress={() => { farmQ.refetch(); balQ.refetch(); profileQ.refetch(); }} style={st.retry}><Text style={st.retryText}>{T.retry}</Text></Press>
+                <Press onPress={() => { farmQ.refetch(); balQ.refetch(); }} style={st.retry}><Text style={st.retryText}>{T.retry}</Text></Press>
               </View>
             ) : null}
 
@@ -422,8 +432,8 @@ export default function ProfileScreen() {
         {draftErr ? <Text style={st.inputErr}>{draftErr}</Text> : null}
         <View style={st.sheetBtns}>
           <Press onPress={() => setNameOpen(false)} style={[st.sBtn, { backgroundColor: C.creamDark }]}><Text style={[st.sBtnText, { color: C.ink }]}>{T.cancel}</Text></Press>
-          <Press onPress={saveName} disabled={update.isPending} style={[st.sBtn, { backgroundColor: C.green, borderColor: C.greenDark }]}>
-            {update.isPending ? <ActivityIndicator color="#fff" /> : <Text style={st.sBtnText}>{T.saveBtn}</Text>}
+          <Press onPress={saveName} disabled={busy} style={[st.sBtn, { backgroundColor: C.green, borderColor: C.greenDark }]}>
+            {busy ? <ActivityIndicator color="#fff" /> : <Text style={st.sBtnText}>{T.saveBtn}</Text>}
           </Press>
         </View>
       </Sheet>
