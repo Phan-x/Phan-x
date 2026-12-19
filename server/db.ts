@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { TRPCError } from "@trpc/server";
 import { AsyncLocalStorage } from "node:async_hooks";
 
 import {
@@ -2913,12 +2914,12 @@ export async function buyFarmAnimal(userId: number, catalogId: number) {
   await ensureFarmSchema(db);
   return db.transaction(async (tx) => {
     const item = (await tx.select().from(farmAnimalCatalog).where(and(eq(farmAnimalCatalog.id, catalogId), eq(farmAnimalCatalog.active, true))).limit(1))[0];
-    if (!item) throw new Error("هذا الحيوان غير متاح للشراء");
+    if (!item) throw new TRPCError({ code: "BAD_REQUEST", message: "هذا الحيوان غير متاح للشراء" });
     const debited = await tx.update(walletBalances).set({ amount: sql`${walletBalances.amount} - ${item.price}`, updatedAt: new Date() }).where(and(eq(walletBalances.userId, userId), eq(walletBalances.currency, FARM_CURRENCY), gte(walletBalances.amount, item.price))).returning({ id: walletBalances.id });
-    if (!debited.length) throw new Error("رصيد عملات المزرعة غير كافٍ لشراء هذا الحيوان");
+    if (!debited.length) throw new TRPCError({ code: "BAD_REQUEST", message: "رصيد عملات المزرعة غير كافٍ لشراء هذا الحيوان" });
     const now = new Date();
     const animal = (await tx.insert(farmAnimals).values({ userId, catalogId: item.id, animalKey: item.animalKey, animalType: item.animalType, displayName: item.displayName, productType: item.productType, productName: item.productName, purchasePrice: item.price, dailyRate: item.dailyRate, purchasedAt: now, nextProductionAt: new Date(now.getTime() + FARM_CYCLE_MS) }).returning())[0];
-    await tx.insert(transactions).values({ transactionId: `FARM-BUY-${randomUUID()}`, userId, type: "farm_purchase", amount: item.price, currency: FARM_CURRENCY, status: "completed" });
+    await tx.insert(transactions).values({ transactionId: `FBUY-${randomUUID().replace(/-/g, "")}`, userId, type: "farm_purchase", amount: item.price, currency: FARM_CURRENCY, status: "completed" });
     return { success: true, animal };
   });
 }
@@ -2929,12 +2930,12 @@ export async function collectFarmProduction(userId: number, productionId: number
   await ensureFarmSchema(db);
   return db.transaction(async (tx) => {
     const production = (await tx.select().from(farmProductions).where(and(eq(farmProductions.id, productionId), eq(farmProductions.userId, userId), sql`${farmProductions.collectedAt} IS NULL`)).limit(1))[0];
-    if (!production) throw new Error("هذا المنتج غير موجود أو تم جمعه مسبقاً");
+    if (!production) throw new TRPCError({ code: "BAD_REQUEST", message: "هذا المنتج غير موجود أو تم جمعه مسبقاً" });
     const now = new Date();
     const claimed = await tx.update(farmProductions).set({ collectedAt: now }).where(and(eq(farmProductions.id, productionId), eq(farmProductions.userId, userId), sql`${farmProductions.collectedAt} IS NULL`)).returning({ id: farmProductions.id });
-    if (!claimed.length) throw new Error("تم جمع هذا المنتج مسبقاً");
+    if (!claimed.length) throw new TRPCError({ code: "BAD_REQUEST", message: "تم جمع هذا المنتج مسبقاً" });
     const animal = (await tx.select().from(farmAnimals).where(and(eq(farmAnimals.id, production.animalId), eq(farmAnimals.userId, userId))).limit(1))[0];
-    if (!animal) throw new Error("الحيوان المرتبط بهذا المنتج غير موجود");
+    if (!animal) throw new TRPCError({ code: "BAD_REQUEST", message: "الحيوان المرتبط بهذا المنتج غير موجود" });
     await tx.update(farmAnimals).set({ nextProductionAt: new Date(now.getTime() + FARM_CYCLE_MS) }).where(eq(farmAnimals.id, animal.id));
     // Serialize first-wallet-row creation for this user if they do not yet have a coin balance row.
     await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for("update");
@@ -2944,7 +2945,7 @@ export async function collectFarmProduction(userId: number, productionId: number
     } else {
       await tx.insert(walletBalances).values({ userId, currency: FARM_CURRENCY, amount: production.amount });
     }
-    await tx.insert(transactions).values({ transactionId: `FARM-EARN-${randomUUID()}`, userId, type: "farm_earning", amount: production.amount, currency: FARM_CURRENCY, status: "completed" });
+    await tx.insert(transactions).values({ transactionId: `FEARN-${randomUUID().replace(/-/g, "")}`, userId, type: "farm_earning", amount: production.amount, currency: FARM_CURRENCY, status: "completed" });
     return { success: true, amount: production.amount, productName: production.productName, animalName: animal.displayName };
   });
 }
