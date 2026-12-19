@@ -178,6 +178,7 @@ export default function FarmScreen() {
           </View>
         </ScrollView>
 
+        {state.error ? <View style={s.errBar}><Text style={s.errBarText}>تعذر تحميل المزرعة: {state.error.message}</Text></View> : null}
         {/* ===== الشريط العلوي ===== */}
         <View style={s.topBar} pointerEvents="box-none">
           <Pressable onPress={() => router.push("/(tabs)/profile")} style={s.avatar}><AvatarFlower size={44} /></Pressable>
@@ -279,6 +280,8 @@ function LabelBtn({ icon, label, onPress, badge }: { icon: React.ReactNode; labe
 const CREAM = "#F8E3B3", EDGE = "#D9A859", BROWN = "#7A4A1E";
 const s = StyleSheet.create({
   field: { flex: 1, backgroundColor: "#6DB83F", overflow: "hidden" },
+  errBar: { position: "absolute", top: 120, left: 100, right: 70, backgroundColor: "#FDE8E4", borderColor: "#E5352B", borderWidth: 1.5, borderRadius: 10, padding: 8, zIndex: 99999 },
+  errBarText: { color: "#8E1F18", fontSize: 11, fontWeight: "800", textAlign: "right" },
   bubble: { width: 34, height: 34, borderRadius: 17, backgroundColor: "#fff", borderWidth: 2, borderColor: "#F3B63F", alignItems: "center", justifyContent: "center" },
   chip: { position: "absolute", width: 124, alignItems: "center", backgroundColor: "#8A5530", borderRadius: 9, paddingVertical: 2, borderWidth: 1.5, borderColor: "#5C3719" },
   chipText: { color: "#FFF1D0", fontSize: 10.5, fontWeight: "900" },
