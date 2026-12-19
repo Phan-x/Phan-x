@@ -2827,15 +2827,66 @@ export function usdtToCoins(usdt: string): string {
   return `${coins / 10n ** 8n}.${String(coins % 10n ** 8n).padStart(8, "0")}`;
 }
 
+
+/* =========================
+   إنشاء جداول المزرعة تلقائياً (بدون migration يدوي)
+========================= */
+let farmSchemaPromise: Promise<void> | null = null;
+const FARM_DDL: string[] = [
+  `ALTER TYPE transaction_type ADD VALUE IF NOT EXISTS 'farm_purchase'`,
+  `ALTER TYPE transaction_type ADD VALUE IF NOT EXISTS 'farm_earning'`,
+  `CREATE TABLE IF NOT EXISTS farm_animal_catalog (id SERIAL PRIMARY KEY, "animalKey" VARCHAR(48) NOT NULL UNIQUE, "animalType" VARCHAR(24) NOT NULL, tier INTEGER NOT NULL, "displayName" VARCHAR(100) NOT NULL, "productType" VARCHAR(48) NOT NULL, "productName" VARCHAR(100) NOT NULL, price NUMERIC(24,8) NOT NULL, "dailyRate" NUMERIC(8,6) NOT NULL DEFAULT 0.035000, active BOOLEAN NOT NULL DEFAULT TRUE, "createdAt" TIMESTAMP NOT NULL DEFAULT NOW(), "updatedAt" TIMESTAMP NOT NULL DEFAULT NOW())`,
+  `CREATE INDEX IF NOT EXISTS farm_catalog_type_idx ON farm_animal_catalog ("animalType", tier)`,
+  `CREATE TABLE IF NOT EXISTS farm_animals (id SERIAL PRIMARY KEY, "userId" INTEGER NOT NULL, "catalogId" INTEGER NOT NULL, "animalKey" VARCHAR(48) NOT NULL, "animalType" VARCHAR(24) NOT NULL, "displayName" VARCHAR(100) NOT NULL, "productType" VARCHAR(48) NOT NULL, "productName" VARCHAR(100) NOT NULL, "purchasePrice" NUMERIC(24,8) NOT NULL, "dailyRate" NUMERIC(8,6) NOT NULL, "purchasedAt" TIMESTAMP NOT NULL DEFAULT NOW(), "nextProductionAt" TIMESTAMP NOT NULL, active BOOLEAN NOT NULL DEFAULT TRUE)`,
+  `CREATE INDEX IF NOT EXISTS farm_animals_user_idx ON farm_animals ("userId")`,
+  `CREATE INDEX IF NOT EXISTS farm_animals_due_idx ON farm_animals (active, "nextProductionAt")`,
+  `CREATE TABLE IF NOT EXISTS farm_productions (id SERIAL PRIMARY KEY, "userId" INTEGER NOT NULL, "animalId" INTEGER NOT NULL, "productType" VARCHAR(48) NOT NULL, "productName" VARCHAR(100) NOT NULL, amount NUMERIC(24,8) NOT NULL, "producedAt" TIMESTAMP NOT NULL DEFAULT NOW(), "collectedAt" TIMESTAMP)`,
+  `CREATE INDEX IF NOT EXISTS farm_productions_user_idx ON farm_productions ("userId")`,
+  `CREATE INDEX IF NOT EXISTS farm_productions_pending_idx ON farm_productions ("animalId", "collectedAt")`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS farm_one_pending_product_per_animal ON farm_productions ("animalId") WHERE "collectedAt" IS NULL`,
+  `INSERT INTO farm_animal_catalog ("animalKey", "animalType", tier, "displayName", "productType", "productName", price, "dailyRate") VALUES
+   ('chicken_1','chicken',1,'الدجاجة الأولى','egg','بيضة',50,0.035),
+   ('chicken_2','chicken',2,'الدجاجة الثانية','egg','بيضة',75,0.035),
+   ('sheep_1','sheep',1,'الغنمة الأولى','sheep_milk','حليب الأغنام',100,0.035),
+   ('sheep_2','sheep',2,'الغنمة الثانية','sheep_milk','حليب الأغنام',150,0.035),
+   ('goat_1','goat',1,'الماعز الأول','goat_milk','حليب الماعز',200,0.035),
+   ('goat_2','goat',2,'الماعز الثاني','goat_milk','حليب الماعز',250,0.035),
+   ('bee_1','bee',1,'خلية النحل الأولى','honey','العسل',300,0.035),
+   ('bee_2','bee',2,'خلية النحل الثانية','honey','العسل',450,0.035),
+   ('cow_1','cow',1,'البقرة الأولى','cow_milk','حليب الأبقار',600,0.035),
+   ('cow_2','cow',2,'البقرة الثانية','cow_milk','حليب الأبقار',1000,0.035),
+   ('pig_1','pig',1,'الخنزير الأول','pig_product','منتج الخنزير',1500,0.035),
+   ('pig_2','pig',2,'الخنزير الثاني','pig_product','منتج الخنزير',2000,0.035)
+   ON CONFLICT ("animalKey") DO NOTHING`,
+];
+
+async function ensureFarmSchema(db: any) {
+  if (!farmSchemaPromise) {
+    farmSchemaPromise = (async () => {
+      await ensureSettingsTable(db);
+      for (const stmt of FARM_DDL) await db.execute(sql.raw(stmt));
+      // تحويل أسعار الكتالوج إلى عملات (×100) مرة واحدة فقط، بشكل ذري
+      await db.transaction(async (tx: any) => {
+        const r: any = await tx.execute(sql`INSERT INTO app_settings (key, value) VALUES ('farm_coin_scale_v1', 'done') ON CONFLICT (key) DO NOTHING RETURNING key`);
+        const rows = Array.isArray(r) ? r : (r?.rows ?? []);
+        if (rows.length > 0) await tx.execute(sql`UPDATE farm_animal_catalog SET price = price * 100, "updatedAt" = NOW()`);
+      });
+    })().catch((e) => { farmSchemaPromise = null; throw e; });
+  }
+  return farmSchemaPromise;
+}
+
 export async function getFarmCatalog() {
   const db = await getDb();
   if (!db) return [];
+  await ensureFarmSchema(db);
   return db.select().from(farmAnimalCatalog).where(eq(farmAnimalCatalog.active, true)).orderBy(farmAnimalCatalog.price);
 }
 
 export async function getFarmState(userId: number) {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
+  await ensureFarmSchema(db);
   const now = new Date();
   await db.transaction(async (tx) => {
     const owned = await tx.select().from(farmAnimals).where(and(eq(farmAnimals.userId, userId), eq(farmAnimals.active, true)));
@@ -2859,6 +2910,7 @@ export async function getFarmState(userId: number) {
 export async function buyFarmAnimal(userId: number, catalogId: number) {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
+  await ensureFarmSchema(db);
   return db.transaction(async (tx) => {
     const item = (await tx.select().from(farmAnimalCatalog).where(and(eq(farmAnimalCatalog.id, catalogId), eq(farmAnimalCatalog.active, true))).limit(1))[0];
     if (!item) throw new Error("هذا الحيوان غير متاح للشراء");
@@ -2874,6 +2926,7 @@ export async function buyFarmAnimal(userId: number, catalogId: number) {
 export async function collectFarmProduction(userId: number, productionId: number) {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
+  await ensureFarmSchema(db);
   return db.transaction(async (tx) => {
     const production = (await tx.select().from(farmProductions).where(and(eq(farmProductions.id, productionId), eq(farmProductions.userId, userId), sql`${farmProductions.collectedAt} IS NULL`)).limit(1))[0];
     if (!production) throw new Error("هذا المنتج غير موجود أو تم جمعه مسبقاً");
@@ -2899,6 +2952,7 @@ export async function collectFarmProduction(userId: number, productionId: number
 export async function listFarmAdminOverview() {
   const db = await getDb();
   if (!db) return { catalog: [], animals: [], productions: [] };
+  await ensureFarmSchema(db);
   const [catalog, animals, productions] = await Promise.all([
     db.select().from(farmAnimalCatalog).orderBy(farmAnimalCatalog.price),
     db.select().from(farmAnimals).orderBy(desc(farmAnimals.purchasedAt)),
@@ -2910,6 +2964,7 @@ export async function listFarmAdminOverview() {
 export async function updateFarmCatalogItem(input: { id: number; price: string; dailyRate: string; active: boolean }) {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
+  await ensureFarmSchema(db);
   if (!/^\d+(\.\d{1,8})?$/.test(input.price) || Number(input.price) <= 0) throw new Error("سعر الحيوان غير صالح");
   if (!/^0(\.\d{1,6})?$/.test(input.dailyRate) || Number(input.dailyRate) <= 0 || Number(input.dailyRate) > 1) throw new Error("نسبة الإنتاج غير صالحة");
   const updated = await db.update(farmAnimalCatalog).set({ price: input.price, dailyRate: input.dailyRate, active: input.active, updatedAt: new Date() }).where(eq(farmAnimalCatalog.id, input.id)).returning();
