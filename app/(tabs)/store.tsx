@@ -19,7 +19,6 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/hooks/use-auth";
 import { AnimalArt, Sprite, type SpriteName } from "@/components/farm-art";
-import { IconSymbol } from "@/components/ui/icon-symbol";
 
 /* ---------- الأصول (كلها موجودة في المشروع) ---------- */
 const BG = require("../../assets/farm/world_land.jpg");
@@ -31,6 +30,10 @@ const IMG = {
   usdt: require("../../assets/farm/profile/usdt.png"),
   mail: require("../../assets/farm/ui/mail.png"),
   gear: require("../../assets/farm/ui/gear.png"),
+  sign: require("../../assets/farm/store/sign.png"),
+  close: require("../../assets/farm/store/close.png"),
+  chest: require("../../assets/farm/store/chest.png"),
+  cowMascot: require("../../assets/farm/store/cow.png"),
 };
 
 /* ---------- الألوان (نفس لوحة واجهة المزرعة: خشب دافئ + أخضر + أصفر) ---------- */
@@ -101,7 +104,7 @@ function HudPill({ icon, value, onPlus, width, narrow }: { icon: any; value: str
 }
 
 function Awning({ height }: { height: number }) {
-  const stripes = Array.from({ length: 14 });
+  const stripes = Array.from({ length: 16 });
   return (
     <View pointerEvents="none" style={[s.awning, { height }]}>
       {stripes.map((_, i) => (
@@ -111,8 +114,8 @@ function Awning({ height }: { height: number }) {
   );
 }
 
-function SectionButton({ sec, active, compactH, row, badge, small, onPress }: { sec: (typeof SECTIONS)[number]; active: boolean; compactH: boolean; row: boolean; badge: boolean; small?: boolean; onPress: () => void }) {
-  const icon = compactH ? 28 : 34;
+function SectionButton({ sec, active, k, row, badge, onPress }: { sec: (typeof SECTIONS)[number]; active: boolean; k: number; row: boolean; badge: boolean; onPress: () => void }) {
+  const icon = Math.max(28, Math.round(66 * k));
   return (
     <Pressable
       onPress={onPress}
@@ -120,43 +123,48 @@ function SectionButton({ sec, active, compactH, row, badge, small, onPress }: { 
       accessibilityState={{ selected: active }}
       style={({ pressed }) => [
         s.sec,
-        { minHeight: compactH ? 42 : 52 },
+        { minHeight: Math.max(44, Math.round(92 * k)), borderRadius: Math.max(14, 26 * k) },
         row ? s.secChip : { alignSelf: "stretch" },
         active ? s.secOn : s.secOff,
         pressed && { transform: [{ scale: 0.97 }] },
       ]}
     >
       <Sprite name={sec.sprite} size={icon} />
-      <Text style={[s.secText, small && { fontSize: 12.5 }, active ? { color: C.ink } : { color: "#FFF1D0" }]} numberOfLines={1}>{sec.label}</Text>
-      {badge ? <View style={s.secBadge}><Text style={s.secBadgeText}>!</Text></View> : null}
+      <Text style={[s.secText, { fontSize: Math.max(12.5, Math.round(30 * k)) }, active ? { color: C.ink } : { color: "#FFF1D0" }]} numberOfLines={1}>{sec.label}</Text>
+      {badge ? <View style={[s.secBadge, { width: Math.max(18, 36 * k), height: Math.max(18, 36 * k), borderRadius: 20 }]}><Text style={s.secBadgeText}>!</Text></View> : null}
     </Pressable>
   );
 }
 
-function ProductCard({ item, width, owned, tags, busy, compact, onBuy }: { item: any; width: number; owned: number; tags?: string[]; busy: boolean; compact: boolean; onBuy: () => void }) {
+function ProductCard({ item, width, owned, tags, busy, onBuy }: { item: any; width: number; owned: number; tags?: string[]; busy: boolean; onBuy: () => void }) {
   const price = Number(item.price);
   const cycle = price * Number(item.dailyRate);
-  const art = compact ? 52 : Math.min(84, Math.max(56, width * 0.5));
+  const c = Math.min(1.15, width / 255);              // نسبة التصغير/التكبير بالنسبة للتصميم المرجعي (بطاقة 255px)
+  const f = (n: number, min: number) => Math.max(min, Math.round(n * c));
+  const art = Math.max(56, Math.round(140 * c));
   return (
-    <View style={[s.card, { width }]}>
-      {tags?.length ? <View style={s.ribbon}><Text style={s.ribbonText} numberOfLines={1}>{tags.join(" • ")}</Text></View> : null}
+    <View style={[s.card, { width, borderRadius: f(28, 14), padding: f(12, 8), gap: f(4, 2) }]}>
+      {tags?.length ? <View style={s.ribbon}><Text style={[s.ribbonText, { fontSize: f(17, 10) }]} numberOfLines={1}>{tags.join(" • ")}</Text></View> : null}
       <View style={{ alignSelf: "stretch", height: art + 6, alignItems: "center", justifyContent: "center" }}>
         <AnimalArt type={item.animalType} size={art} />
         {owned > 0 ? <View style={s.owned}><Text style={s.ownedText}>لديك {owned}</Text></View> : null}
       </View>
-      <Text style={s.cardName} numberOfLines={2}>{item.displayName}</Text>
-      {compact ? null : <Text style={s.cardMeta} numberOfLines={1}>الإنتاج: {fmt(Number(item.dailyRate) * 100)}% كل 24 ساعة</Text>}
-      <Text style={s.cardEarn} numberOfLines={1}>ربح الدورة: {fmt(cycle, 3)} عملة</Text>
-      <View style={s.priceRow}>
-        <Image source={IMG.coin} resizeMode="contain" style={{ width: 22, height: 22 }} />
-        <Text style={s.priceText} numberOfLines={1}>{fmt(price)}</Text>
-      </View>
+      <Text style={[s.cardName, { fontSize: f(28, 13), minHeight: f(30, 18) }]} numberOfLines={2}>{item.displayName}</Text>
+      <Text style={[s.cardMeta, { fontSize: f(17, 9.5) }]} numberOfLines={1}>الإنتاج: {fmt(Number(item.dailyRate) * 100)}% كل 24 ساعة</Text>
+      <Text style={[s.cardEarn, { fontSize: f(19, 10) }]} numberOfLines={1}>ربح الدورة: {fmt(cycle, 3)} عملة</Text>
       <View style={s.usdtRow}>
-        <Image source={IMG.usdt} resizeMode="contain" style={{ width: 14, height: 14 }} />
-        <Text style={s.usdtText}>≈ {fmt(price / COINS_PER_USDT, 4)} USDT</Text>
+        <Image source={IMG.usdt} resizeMode="contain" style={{ width: f(22, 12), height: f(22, 12) }} />
+        <Text style={[s.usdtText, { fontSize: f(18, 10) }]} numberOfLines={1}>≈ {fmt(price / COINS_PER_USDT, 4)} USDT</Text>
       </View>
-      <Pressable disabled={busy} onPress={onBuy} accessibilityRole="button" accessibilityLabel={`شراء ${item.displayName}`} style={({ pressed }) => [s.buyBtn, pressed && { transform: [{ scale: 0.96 }] }, busy && { opacity: 0.6 }]}>
-        <Text style={s.buyText}>شراء</Text>
+      <Pressable
+        disabled={busy}
+        onPress={onBuy}
+        accessibilityRole="button"
+        accessibilityLabel={`شراء ${item.displayName}`}
+        style={({ pressed }) => [s.buyBtn, { height: f(60, 34), borderRadius: f(18, 11), marginTop: f(6, 3) }, pressed && { transform: [{ scale: 0.96 }] }, busy && { opacity: 0.6 }]}
+      >
+        <Image source={IMG.coin} resizeMode="contain" style={{ width: f(34, 18), height: f(34, 18) }} />
+        <Text style={[s.buyText, { fontSize: f(28, 13), flexShrink: 1 }]} numberOfLines={1} adjustsFontSizeToFit>{fmt(price)}</Text>
       </Pressable>
     </View>
   );
@@ -215,33 +223,42 @@ export default function FarmStore() {
 
   const openSection = (k: SectionKey) => { setSection(k); if (k === "offers") setOffersSeen(true); };
 
-  /* ---- القياسات المتجاوبة ---- */
+  /* ---- القياسات: التصميم المرجعي 1536×1024؛ k = نسبة التصغير ---- */
   const wide = box.w >= 600;                 // قائمة جانبية بدل شريط أقسام أفقي
-  const compactH = box.h < 470;              // هواتف بالعرض: عناصر أصغر
-  const showFooter = box.h >= 600;
+  const k = wide ? Math.max(0.34, Math.min(1.1, box.h / 1024, box.w / 1300)) : 0.5;
+  const compactH = box.h < 470;
   const narrow = box.w < 480;
-  const sideW = wide ? (box.w >= 900 ? 214 : 178) : 0;
-  const gap = 10, pad = 10;
-  // عرض المحتوى الفعلي = عرض اللوحة − الإطار (4) − شريط التمرير الكلاسيكي على الويب (16) − الحشوة
+  const sideW = wide ? Math.round(323 * k) + 16 : 0;
+  const gap = Math.max(8, Math.round(16 * k)), pad = Math.max(8, Math.round(18 * k));
+  // عرض المحتوى الفعلي = عرض اللوحة − الإطار − شريط التمرير الكلاسيكي على الويب (16) − الحشوة
   const avail = Math.max(0, paneW - 4 - (Platform.OS === "web" ? 16 : 0));
   const inner = Math.max(0, avail - pad * 2);
-  const minCard = 150;
+  const minCard = wide ? Math.max(130, Math.round(250 * k)) : 150;
   const cols = Math.max(1, Math.min(4, Math.floor((inner + gap) / (minCard + gap))));
   const cardW = Math.max(120, Math.floor((inner - gap * (cols - 1)) / cols) - 1);
   const showMenuBtns = box.w >= 520;
   const barW = narrow ? 56 : 78;
   const levelW = (compactH ? 38 : 44) + 6 + barW - 10;
-  const pillW = Math.max(96, Math.min(160, Math.floor((box.w - 16 - levelW - (showMenuBtns ? 2 * 38 : 0) - 8 * (showMenuBtns ? 5 : 3)) / 2)));
-  const topH = compactH ? 38 : 44;
-  const headH = compactH ? 40 : 54;
+  const pillW = Math.max(96, Math.min(170, Math.floor((box.w - 16 - levelW - (showMenuBtns ? 2 * 38 : 0) - 8 * (showMenuBtns ? 5 : 3)) / 2)));
+  const topH = Math.max(36, Math.min(54, Math.round(84 * k)));
+  const signH = Math.max(40, Math.round(142 * k)), signW = Math.round(signH * (628 / 142));
+  const closeS = Math.max(34, Math.round(104 * k));
+  const awnH = Math.max(18, Math.round(70 * k));
+  const headH = signH + 4;
+  const bannerH = Math.max(74, Math.round(230 * k));
+  const footH = Math.max(40, Math.round(110 * k));
 
   const shown: { item: any; tags?: string[] }[] =
     section === "animals" ? items.map((item) => ({ item })) : section === "offers" ? offers : [];
   const loading = (catalog.isLoading || state.isLoading) && !items.length;
   const emptySec = SECTIONS.find((x) => x.key === section)!;
+  const fs = (n: number, min: number) => Math.max(min, Math.round(n * k));
 
   return (
-    <View style={[s.root, { paddingTop: insets.top, paddingLeft: insets.left, paddingRight: insets.right }]} onLayout={(e) => { const { width, height } = e.nativeEvent.layout; setBox({ w: width, h: height }); }}>
+    <View
+      style={[s.root, webRoot, { paddingTop: insets.top, paddingLeft: insets.left, paddingRight: insets.right, paddingBottom: insets.bottom }]}
+      onLayout={(e) => { const { width, height } = e.nativeEvent.layout; setBox({ w: width, h: height }); }}
+    >
       {/* خلفية ثابتة: خارج أي ScrollView، لا تتحرك ولا تحتوي حيوانات */}
       <Image source={BG} resizeMode="cover" pointerEvents="none" style={StyleSheet.absoluteFill} />
       <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: "rgba(255,244,214,0.18)" }]} />
@@ -249,7 +266,7 @@ export default function FarmStore() {
       {/* ===== شريط الرصيد (ثابت) ===== */}
       <View style={[s.hud, { height: topH }]}>
         <View style={[s.levelWrap, { height: topH }]}>
-          <View style={[s.levelBar, { height: topH - 10, marginLeft: topH / 2, width: barW }]}>
+          <View style={[s.levelBar, { height: topH - 10, marginLeft: topH / 2, width: barW, paddingLeft: topH * 0.55 }]}>
             <View style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: `${Math.max(14, (progress / 3) * 100)}%`, backgroundColor: "#34C4F9" }} />
             <Text style={s.levelBarText}>{progress} / 3</Text>
           </View>
@@ -268,117 +285,124 @@ export default function FarmStore() {
       </View>
 
       {/* ===== إطار المتجر ===== */}
-      <View style={s.frame}>
+      <View style={s.frameWrap}>
         <View style={[s.head, { height: headH }]}>
-          <Awning height={compactH ? 16 : 22} />
-          <View style={s.sign}>
-            <IconSymbol name="cart.fill" size={compactH ? 20 : 26} color="#FFF1D0" />
-            <Text style={[s.signText, compactH && { fontSize: 20 }]}>المتجر</Text>
-          </View>
-          <Pressable onPress={() => router.replace("/(tabs)")} accessibilityRole="button" accessibilityLabel="إغلاق المتجر" style={({ pressed }) => [s.closeBtn, pressed && { transform: [{ scale: 0.92 }] }]}>
-            <Text style={s.closeText}>×</Text>
+          <View style={{ position: "absolute", left: 0, right: 0, top: headH * 0.42 }}><Awning height={awnH} /></View>
+          {/* لوحة «المتجر» مقصوصة من التصميم المرجعي */}
+          <Image source={IMG.sign} resizeMode="contain" accessibilityLabel="المتجر" style={{ width: signW, height: signH, maxWidth: "80%" }} />
+          <Pressable onPress={() => router.replace("/(tabs)")} accessibilityRole="button" accessibilityLabel="إغلاق المتجر" hitSlop={8} style={({ pressed }) => [s.closeBtn, { width: closeS, height: closeS, top: Math.max(0, (headH - closeS) / 2 - 2) }, pressed && { transform: [{ scale: 0.92 }] }]}>
+            <Image source={IMG.close} resizeMode="contain" style={{ width: "100%", height: "100%" }} />
           </Pressable>
         </View>
 
-        <View style={[s.body, wide ? { flexDirection: "row" } : { flexDirection: "column" }]}>
-          {/* قائمة الأقسام: عمودية على الشاشات العريضة، شريط أفقي على الهاتف العمودي. تمرير مستقل. */}
-          {wide ? (
-            <ScrollView
-              style={{ width: sideW, flexGrow: 0, flexShrink: 0 }}
-              contentContainerStyle={{ padding: 8, gap: 8 }}
-              showsVerticalScrollIndicator={false}
-              nestedScrollEnabled
-              bounces={false}
-              overScrollMode="never"
-              {...webScroll("y")}
-            >
-              {SECTIONS.map((sec) => (
-                <SectionButton key={sec.key} sec={sec} active={section === sec.key} compactH={compactH} row={false} small={sideW < 200} badge={sec.key === "offers" && !offersSeen && offers.length > 0} onPress={() => openSection(sec.key)} />
-              ))}
-            </ScrollView>
-          ) : (
-            <ScrollView
-              horizontal
-              style={{ flexGrow: 0, flexShrink: 0 }}
-              contentContainerStyle={{ padding: 8, gap: 8 }}
-              showsHorizontalScrollIndicator={false}
-              nestedScrollEnabled
-              bounces={false}
-              overScrollMode="never"
-              {...webScroll("x")}
-            >
-              {SECTIONS.map((sec) => (
-                <SectionButton key={sec.key} sec={sec} active={section === sec.key} compactH row badge={sec.key === "offers" && !offersSeen && offers.length > 0} onPress={() => openSection(sec.key)} />
-              ))}
-            </ScrollView>
-          )}
+        <View style={[s.frame, { borderRadius: Math.max(16, 34 * k), marginTop: -Math.round(awnH * 0.35) }]}>
+          <View style={[s.body, wide ? { flexDirection: "row" } : { flexDirection: "column" }]}>
+            {/* قائمة الأقسام: عمودية على الشاشات العريضة، شريط أفقي على الهاتف العمودي. تمرير مستقل. */}
+            {wide ? (
+              <ScrollView
+                style={{ width: sideW, flexGrow: 0, flexShrink: 0 }}
+                contentContainerStyle={{ padding: 8, gap: Math.max(6, 12 * k), paddingTop: Math.round(awnH * 0.5) }}
+                showsVerticalScrollIndicator={false}
+                nestedScrollEnabled
+                bounces={false}
+                overScrollMode="never"
+                {...webScroll("y")}
+              >
+                {SECTIONS.map((sec) => (
+                  <SectionButton key={sec.key} sec={sec} k={k} active={section === sec.key} row={false} badge={sec.key === "offers" && !offersSeen && offers.length > 0} onPress={() => openSection(sec.key)} />
+                ))}
+              </ScrollView>
+            ) : (
+              <ScrollView
+                horizontal
+                style={{ flexGrow: 0, flexShrink: 0 }}
+                contentContainerStyle={{ padding: 8, gap: 8, paddingTop: Math.round(awnH * 0.5) }}
+                showsHorizontalScrollIndicator={false}
+                nestedScrollEnabled
+                bounces={false}
+                overScrollMode="never"
+                {...webScroll("x")}
+              >
+                {SECTIONS.map((sec) => (
+                  <SectionButton key={sec.key} sec={sec} k={k} active={section === sec.key} row badge={sec.key === "offers" && !offersSeen && offers.length > 0} onPress={() => openSection(sec.key)} />
+                ))}
+              </ScrollView>
+            )}
 
-          {/* منطقة المنتجات: التمرير الوحيد للمحتوى */}
-          <View style={s.pane} onLayout={(e) => setPaneW(e.nativeEvent.layout.width)}>
-            <ScrollView
-              key={section}
-              style={[{ flex: 1 }, webScrollStyle]}
-              contentContainerStyle={{ padding: pad, paddingBottom: 28, gap }}
-              showsVerticalScrollIndicator={Platform.OS === "web"}
-              nestedScrollEnabled
-              bounces={false}
-              overScrollMode="never"
-              keyboardShouldPersistTaps="handled"
-              {...webScroll("y")}
-            >
-              {(catalog.error || state.error) ? (
-                <View style={s.err}><Text style={s.errText}>تعذر تحميل المتجر: {String((catalog.error || state.error)?.message)}</Text></View>
-              ) : null}
+            {/* منطقة المنتجات: التمرير الوحيد للمحتوى */}
+            <View style={[s.pane, { borderRadius: Math.max(14, 30 * k), marginTop: Math.round(awnH * 0.5) }]} onLayout={(e) => setPaneW(e.nativeEvent.layout.width)}>
+              <ScrollView
+                key={section}
+                style={[{ flex: 1 }, webScrollStyle]}
+                contentContainerStyle={{ padding: pad, paddingBottom: 28, gap }}
+                showsVerticalScrollIndicator={Platform.OS === "web"}
+                nestedScrollEnabled
+                bounces={false}
+                overScrollMode="never"
+                keyboardShouldPersistTaps="handled"
+                {...webScroll("y")}
+              >
+                {(catalog.error || state.error) ? (
+                  <View style={s.err}><Text style={s.errText}>تعذر تحميل المتجر: {String((catalog.error || state.error)?.message)}</Text></View>
+                ) : null}
 
-              {section === "offers" ? (
-                <View style={s.banner}>
-                  <Sprite name="crate" size={narrow ? 56 : compactH ? 60 : 84} />
-                  <View style={{ flex: 1 }}>
-                    <Text style={[s.bannerTitle, (compactH || narrow) && { fontSize: 20 }]}>عروض اليوم!</Text>
-                    <Text style={s.bannerSub}>اختيارات من متجر المزرعة بحسب السعر والربح ورصيدك</Text>
+                {section === "offers" ? (
+                  <View style={[s.banner, { minHeight: bannerH, borderRadius: Math.max(14, 28 * k) }]}>
+                    {/* صندوق الكنز مقصوص من التصميم المرجعي */}
+                    <Image source={IMG.chest} resizeMode="contain" style={{ width: Math.max(70, Math.round(300 * k)), height: bannerH - 14 }} />
+                    <View style={{ flex: 1 }}>
+                      <Text style={[s.bannerTitle, { fontSize: fs(58, 19) }]}>عروض اليوم!</Text>
+                      <Text style={[s.bannerSub, { fontSize: fs(28, 11) }]}>اختيارات من متجر المزرعة بحسب السعر والربح ورصيدك</Text>
+                      <Pressable onPress={() => openSection("animals")} style={({ pressed }) => [s.bannerBtn, { borderRadius: fs(24, 10), paddingHorizontal: fs(36, 12), paddingVertical: fs(12, 5) }, pressed && { opacity: 0.85 }]}>
+                        <Text style={[s.bannerBtnText, { fontSize: fs(28, 12) }]}>تصفح كل الحيوانات</Text>
+                      </Pressable>
+                    </View>
+                    {narrow ? null : (
+                      <View style={[s.bannerSeal, { width: fs(190, 50), height: fs(190, 50), borderRadius: fs(95, 25) }]}>
+                        <Text style={[s.bannerSealNum, { fontSize: fs(64, 20), lineHeight: fs(68, 22) }]}>{offers.length}</Text>
+                        <Text style={[s.bannerSealText, { fontSize: fs(28, 10) }]}>عروض</Text>
+                      </View>
+                    )}
+                  </View>
+                ) : null}
+
+                {loading ? (
+                  <View style={s.center}><ActivityIndicator size="large" color={C.woodDark} /></View>
+                ) : shown.length ? (
+                  <View style={[s.grid, { gap }]}>
+                    {shown.map(({ item, tags }) => (
+                      <ProductCard key={item.id} item={item} width={cardW} owned={ownedOf(item.animalKey)} tags={tags} busy={buy.isPending} onBuy={() => setConfirmItem(item)} />
+                    ))}
+                  </View>
+                ) : section === "animals" || section === "offers" ? (
+                  !catalog.error ? <Text style={s.emptyText}>لا توجد عناصر متاحة في المتجر الآن.</Text> : null
+                ) : (
+                  <View style={s.empty}>
+                    <Sprite name={emptySec.sprite} size={96} />
+                    <Text style={s.emptyTitle}>قريباً</Text>
+                    <Text style={s.emptyText}>لا توجد عناصر في قسم «{emptySec.emptyHint}» حالياً.</Text>
                     <Pressable onPress={() => openSection("animals")} style={({ pressed }) => [s.bannerBtn, pressed && { opacity: 0.85 }]}>
-                      <Text style={s.bannerBtnText}>تصفح كل الحيوانات</Text>
+                      <Text style={s.bannerBtnText}>تصفح الحيوانات</Text>
                     </Pressable>
                   </View>
-                  {narrow ? null : <View style={s.bannerSeal}><Text style={s.bannerSealNum}>{offers.length}</Text><Text style={s.bannerSealText}>عروض</Text></View>}
-                </View>
-              ) : null}
-
-              {loading ? (
-                <View style={s.center}><ActivityIndicator size="large" color={C.woodDark} /></View>
-              ) : shown.length ? (
-                <View style={[s.grid, { gap }]}>
-                  {shown.map(({ item, tags }) => (
-                    <ProductCard key={item.id} item={item} width={cardW} owned={ownedOf(item.animalKey)} tags={tags} busy={buy.isPending} compact={compactH} onBuy={() => setConfirmItem(item)} />
-                  ))}
-                </View>
-              ) : section === "animals" || section === "offers" ? (
-                !catalog.error ? <Text style={s.emptyText}>لا توجد عناصر متاحة في المتجر الآن.</Text> : null
-              ) : (
-                <View style={s.empty}>
-                  <Sprite name={emptySec.sprite} size={96} />
-                  <Text style={s.emptyTitle}>قريباً</Text>
-                  <Text style={s.emptyText}>لا توجد عناصر في قسم «{emptySec.emptyHint}» حالياً.</Text>
-                  <Pressable onPress={() => openSection("animals")} style={({ pressed }) => [s.bannerBtn, pressed && { opacity: 0.85 }]}>
-                    <Text style={s.bannerBtnText}>تصفح الحيوانات</Text>
-                  </Pressable>
-                </View>
-              )}
-            </ScrollView>
+                )}
+              </ScrollView>
+            </View>
           </View>
         </View>
       </View>
 
-      {/* ===== شريط الشحن (ثابت): USDT ← عملات المزرعة ===== */}
-      {showFooter ? (
-        <View style={s.footer}>
-          <Image source={IMG.usdt} resizeMode="contain" style={{ width: 34, height: 34 }} />
-          <Text style={s.footerText} numberOfLines={2}>{`تُشحن عملات المزرعة بإيداع ${ltr("USDT")}: كل ${ltr(`1 USDT = ${COINS_PER_USDT}`)} عملة`}</Text>
-          <Pressable onPress={() => router.push("/receive")} style={({ pressed }) => [s.footerBtn, pressed && { transform: [{ scale: 0.96 }] }]}>
-            <Text style={s.buyText}>شحن</Text>
+      {/* ===== شريط الشحن (ثابت): USDT ← عملات المزرعة، مع البقرة المقصوصة من التصميم ===== */}
+      <View style={[s.footerWrap, { height: footH }]}>
+        <View style={[s.footer, { borderRadius: Math.max(12, 24 * k), marginLeft: wide ? Math.round(150 * k) + 8 : 8 }]}>
+          <Image source={IMG.usdt} resizeMode="contain" style={{ width: fs(70, 26), height: fs(70, 26) }} />
+          <Text style={[s.footerText, { fontSize: fs(30, 11.5) }]} numberOfLines={2}>{`تُشحن عملات المزرعة بإيداع ${ltr("USDT")}: كل ${ltr(`1 USDT = ${COINS_PER_USDT}`)} عملة`}</Text>
+          <Pressable onPress={() => router.push("/receive")} style={({ pressed }) => [s.footerBtn, { paddingHorizontal: fs(36, 14), paddingVertical: fs(10, 5) }, pressed && { transform: [{ scale: 0.96 }] }]}>
+            <Text style={[s.buyText, { fontSize: fs(28, 13) }]}>شحن</Text>
           </Pressable>
         </View>
-      ) : null}
+        {wide ? <Image source={IMG.cowMascot} resizeMode="contain" pointerEvents="none" style={[s.cow, { width: Math.round(250 * k), height: Math.round(250 * k) }]} /> : null}
+      </View>
 
       {/* تأكيد الشراء */}
       <Modal visible={!!confirmItem} transparent animationType="fade" onRequestClose={() => !buy.isPending && setConfirmItem(null)}>
@@ -420,6 +444,9 @@ export default function FarmStore() {
   );
 }
 
+/** على الويب: الجذر مثبّت على الشاشة كلها (dvh يتجاهل شريط المتصفح المتحرك) فلا يتمرّر شيء خلفه. */
+const webRoot: any = Platform.OS === "web" ? { position: "fixed", top: 0, left: 0, right: 0, bottom: 0, height: "100dvh", zIndex: 50 } : null;
+
 const rtlText = { writingDirection: "rtl" as const };
 const s = StyleSheet.create({
   /* direction: ltr يثبّت ترتيب التخطيط كما في التصميم المرجعي (القائمة يساراً)؛ النصوص العربية تبقى RTL */
@@ -438,58 +465,56 @@ const s = StyleSheet.create({
   hudBtn: { width: 38, height: 38 },
   hudImg: { width: "100%", height: "100%" },
 
-  frame: { flex: 1, marginHorizontal: 8, marginTop: 4, marginBottom: 6, borderRadius: 22, backgroundColor: C.plank, borderWidth: 4, borderColor: C.woodMid, overflow: "hidden" },
-  head: { alignItems: "center", justifyContent: "center" },
+  frameWrap: { flex: 1, marginHorizontal: 8, marginTop: 2, marginBottom: 2 },
+  frame: { flex: 1, backgroundColor: C.plank, borderWidth: 4, borderColor: C.woodMid, overflow: "hidden" },
+  head: { alignItems: "center", justifyContent: "flex-start", zIndex: 3 },
   awning: { position: "absolute", top: 0, left: 0, right: 0, flexDirection: "row", overflow: "hidden" },
-  sign: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 22, height: "78%", minWidth: 180, justifyContent: "center", borderRadius: 14, backgroundColor: C.wood, borderWidth: 3, borderColor: C.woodDark, marginTop: 8 },
-  signText: { color: "#FFF1D0", fontSize: 26, fontWeight: "900", textShadowColor: C.woodDark, textShadowRadius: 3, textShadowOffset: { width: 0, height: 2 }, ...rtlText },
-  closeBtn: { position: "absolute", right: 8, top: 4, width: 38, height: 38, borderRadius: 19, backgroundColor: C.red, borderWidth: 3, borderColor: "#FFF3D6", alignItems: "center", justifyContent: "center" },
-  closeText: { color: "#fff", fontSize: 26, fontWeight: "900", marginTop: -3 },
+  closeBtn: { position: "absolute", right: 2, zIndex: 4 },
 
   body: { flex: 1 },
-  sec: { flexDirection: "row", alignItems: "center", gap: 8, borderRadius: 14, paddingHorizontal: 10, borderWidth: 2, borderBottomWidth: 4 },
+  sec: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 12, borderWidth: 2, borderBottomWidth: 4 },
   secChip: { paddingHorizontal: 12 },
   secOff: { backgroundColor: C.woodMid, borderColor: C.woodDark },
   secOn: { backgroundColor: C.yellow, borderColor: C.goldDark },
-  secText: { flexShrink: 1, flex: 1, fontSize: 14, fontWeight: "900", textAlign: "right", ...rtlText },
-  secBadge: { position: "absolute", top: -8, right: -4, width: 22, height: 22, borderRadius: 11, backgroundColor: C.red, borderWidth: 2, borderColor: "#fff", alignItems: "center", justifyContent: "center" },
+  secText: { flexShrink: 1, flex: 1, fontWeight: "900", textAlign: "right", ...rtlText },
+  secBadge: { position: "absolute", top: -8, right: -4, backgroundColor: C.red, borderWidth: 2, borderColor: "#fff", alignItems: "center", justifyContent: "center" },
   secBadgeText: { color: "#fff", fontSize: 13, fontWeight: "900" },
 
-  pane: { flex: 1, margin: 6, marginTop: 4, borderRadius: 16, backgroundColor: "rgba(255,243,210,0.55)", borderWidth: 2, borderColor: C.creamEdge, overflow: "hidden" },
+  pane: { flex: 1, margin: 6, marginTop: 4, backgroundColor: "rgba(255,243,210,0.7)", borderWidth: 2, borderColor: C.creamEdge, overflow: "hidden" },
   grid: { flexDirection: "row", flexWrap: "wrap", justifyContent: "center" },
   center: { paddingVertical: 40, alignItems: "center" },
 
-  banner: { flexDirection: "row", alignItems: "center", gap: 10, borderRadius: 16, padding: 10, backgroundColor: C.sky, borderWidth: 2.5, borderColor: "#9C86D6" },
-  bannerTitle: { fontSize: 26, fontWeight: "900", color: "#FFF8E0", textAlign: "right", textShadowColor: "#7A4A1E", textShadowRadius: 3, textShadowOffset: { width: 0, height: 2 }, ...rtlText },
-  bannerSub: { fontSize: 12, fontWeight: "800", color: "#3F2C10", textAlign: "right", marginTop: 2, ...rtlText },
+  banner: { flexDirection: "row", alignItems: "center", gap: 12, padding: 7, paddingHorizontal: 12, backgroundColor: C.sky, borderWidth: 3, borderColor: "#9C86D6" },
+  bannerTitle: { fontWeight: "900", color: "#FFF8E0", textAlign: "right", textShadowColor: "#7A4A1E", textShadowRadius: 3, textShadowOffset: { width: 0, height: 2 }, ...rtlText },
+  bannerSub: { fontWeight: "800", color: "#3F2C10", textAlign: "right", marginTop: 2, ...rtlText },
   bannerBtn: { alignSelf: "flex-end", marginTop: 8, backgroundColor: C.green, borderRadius: 12, borderWidth: 2, borderBottomWidth: 4, borderColor: C.greenDark, paddingHorizontal: 14, paddingVertical: 6 },
   bannerBtnText: { color: "#fff", fontSize: 12, fontWeight: "900", ...rtlText },
-  bannerSeal: { width: 62, height: 62, borderRadius: 31, backgroundColor: C.red, borderWidth: 3, borderColor: "#FFD9A0", alignItems: "center", justifyContent: "center" },
-  bannerSealNum: { color: "#FFF3D6", fontSize: 22, fontWeight: "900", lineHeight: 24 },
-  bannerSealText: { color: "#FFF3D6", fontSize: 11, fontWeight: "900", ...rtlText },
+  bannerSeal: { backgroundColor: C.red, borderWidth: 3, borderColor: "#FFD9A0", alignItems: "center", justifyContent: "center" },
+  bannerSealNum: { color: "#FFF3D6", fontWeight: "900" },
+  bannerSealText: { color: "#FFF3D6", fontWeight: "900", ...rtlText },
 
-  card: { backgroundColor: C.cream, borderRadius: 18, borderWidth: 2.5, borderBottomWidth: 5, borderColor: C.creamEdge, padding: 10, alignItems: "center", gap: 3 },
+  card: { backgroundColor: "#FFF1CE", borderWidth: 2.5, borderBottomWidth: 5, borderColor: C.creamEdge, alignItems: "center" },
   ribbon: { alignSelf: "stretch", backgroundColor: C.gold, borderRadius: 8, paddingVertical: 2, paddingHorizontal: 6, marginBottom: 2 },
-  ribbonText: { color: C.ink, fontSize: 10, fontWeight: "900", textAlign: "center", ...rtlText },
+  ribbonText: { color: C.ink, fontWeight: "900", textAlign: "center", ...rtlText },
   owned: { position: "absolute", bottom: 0, left: 0, backgroundColor: C.green, borderRadius: 9, paddingHorizontal: 7, paddingVertical: 1, zIndex: 2 },
   ownedText: { color: "#fff", fontSize: 10, fontWeight: "900", ...rtlText },
-  cardName: { fontSize: 14, fontWeight: "900", color: "#3F2C10", textAlign: "center", minHeight: 20, ...rtlText },
-  cardMeta: { fontSize: 10, color: C.inkSoft, textAlign: "center", ...rtlText },
-  cardEarn: { fontSize: 11, color: "#287B3B", fontWeight: "800", textAlign: "center", ...rtlText },
-  priceRow: { flexDirection: "row", alignItems: "center", gap: 5, marginTop: 4 },
-  priceText: { fontSize: 18, fontWeight: "900", color: "#3F2C10" },
+  cardName: { fontWeight: "900", color: "#3F2C10", textAlign: "center", ...rtlText },
+  cardMeta: { color: C.inkSoft, textAlign: "center", ...rtlText },
+  cardEarn: { color: "#287B3B", fontWeight: "800", textAlign: "center", ...rtlText },
   usdtRow: { flexDirection: "row", alignItems: "center", gap: 4 },
-  usdtText: { fontSize: 11, fontWeight: "800", color: "#1F8A6B" },
-  buyBtn: { alignSelf: "stretch", marginTop: 6, backgroundColor: C.green, borderRadius: 12, borderWidth: 2, borderBottomWidth: 4, borderColor: C.greenDark, paddingVertical: 8, alignItems: "center" },
+  usdtText: { fontWeight: "800", color: "#1F8A6B" },
+  buyBtn: { alignSelf: "stretch", flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, paddingHorizontal: 8, backgroundColor: C.green, borderWidth: 2, borderBottomWidth: 5, borderColor: C.greenDark },
   buyText: { color: "#fff", fontWeight: "900", fontSize: 15, textShadowColor: C.greenDark, textShadowRadius: 2, textShadowOffset: { width: 0, height: 1 }, ...rtlText },
 
   empty: { alignItems: "center", gap: 6, paddingVertical: 24 },
   emptyTitle: { fontSize: 22, fontWeight: "900", color: C.woodDark, ...rtlText },
   emptyText: { fontSize: 13, fontWeight: "700", color: C.inkSoft, textAlign: "center", ...rtlText },
 
-  footer: { flexDirection: "row", alignItems: "center", gap: 10, marginHorizontal: 8, marginBottom: 8, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 16, backgroundColor: C.wood, borderWidth: 3, borderColor: C.woodDark },
-  footerText: { flex: 1, color: "#FFF1D0", fontSize: 13, fontWeight: "900", textAlign: "right", ...rtlText },
-  footerBtn: { backgroundColor: C.green, borderRadius: 12, borderWidth: 2, borderBottomWidth: 4, borderColor: C.greenDark, paddingHorizontal: 18, paddingVertical: 6 },
+  footerWrap: { marginBottom: 6, justifyContent: "center" },
+  footer: { flexDirection: "row", alignItems: "center", gap: 10, marginRight: 8, paddingHorizontal: 12, paddingVertical: 6, flex: 1, backgroundColor: C.wood, borderWidth: 3, borderColor: C.woodDark },
+  footerText: { flex: 1, color: "#FFF1D0", fontWeight: "900", textAlign: "right", ...rtlText },
+  footerBtn: { backgroundColor: C.green, borderRadius: 12, borderWidth: 2, borderBottomWidth: 4, borderColor: C.greenDark },
+  cow: { position: "absolute", left: 4, bottom: -2 },
 
   err: { backgroundColor: "#FDE8E4", borderColor: "#E5352B", borderWidth: 1.5, borderRadius: 12, padding: 10 },
   errText: { color: "#8E1F18", fontSize: 12, fontWeight: "800", textAlign: "right", ...rtlText },
