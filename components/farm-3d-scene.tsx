@@ -87,30 +87,97 @@ function makeScene(gl: any, interiorBarn?: string | null) {
     let frame=0; const loop=(t:number)=>{ frame=requestAnimationFrame(loop); animate(t); }; frame=requestAnimationFrame(loop);
     return { hitTest, orbit, zoom, dispose:()=>{ cancelAnimationFrame(frame); renderer.dispose(); scene.traverse(o=>{ if(o instanceof THREE.Mesh){o.geometry.dispose(); const m=o.material; if(Array.isArray(m))m.forEach(v=>v.dispose()); else m.dispose();}}); } };
   }
-  // Floating farm base and green terrain
-  const base = new THREE.Mesh(new THREE.BoxGeometry(20,0.65,16),soil); base.position.y=-0.42; base.receiveShadow=true; scene.add(base);
-  const land = new THREE.Mesh(new THREE.BoxGeometry(19.8,0.22,15.8),grass); land.position.y=0.02; land.receiveShadow=true; scene.add(land);
+  // Floating coastal farm island: turquoise water, warm sandy rim and a soft rounded meadow.
+  const sea = new THREE.Mesh(new THREE.CircleGeometry(30,64), water);
+  sea.rotation.x = -Math.PI / 2; sea.position.y = -0.92; scene.add(sea);
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(11.25,11.55,0.72,64), mat(0xb8874e));
+  base.position.set(0,-0.43,0); base.receiveShadow=true; scene.add(base);
+  const sand = new THREE.Mesh(new THREE.CylinderGeometry(11.22,11.48,0.18,64), mat(0xe8c77d));
+  sand.position.set(0,-0.02,0); scene.add(sand);
+  const land = new THREE.Mesh(new THREE.CylinderGeometry(11.08,11.08,0.22,64),grass);
+  land.position.set(0,0.12,0); land.receiveShadow=true; scene.add(land);
+  // A few rounded grassy knolls soften the island silhouette.
+  for (const [x,z,r] of [[-8,-5,2.1],[8,-6,2.0],[-8,5,1.8],[7,6,2.1]] as number[][]) {
+    sphere(r,grass2,x,0.13,z,1.1,0.16,1.0);
+  }
   // Winding golden path
   box(2.2,0.06,13,mat(0xd8b875),-1.6,0.16,0,0.12); box(9,0.06,1.8,mat(0xd8b875),1.2,0.16,2.1,-0.18);
   // Pond
   const pond=new THREE.Mesh(new THREE.CylinderGeometry(2.25,2.25,0.13,32),water); pond.position.set(7.4,0.2,4.9); pond.scale.z=0.78; scene.add(pond);
-  // Main farmhouse
-  box(3.2,2.0,2.6,cream,-5.7,1.15,-4.7); box(3.45,0.24,2.85,wood,-5.7,0.25,-4.7);
-  const houseRoof=new THREE.Mesh(new THREE.ConeGeometry(2.45,1.65,4),roof); houseRoof.position.set(-5.7,3.0,-4.7); houseRoof.rotation.y=Math.PI/4; houseRoof.scale.set(1,1,0.8); scene.add(houseRoof);
-  box(0.7,1.2,0.12,wood,-5.7,0.85,-3.36); box(0.55,0.55,0.12,mat(0x6ab8dc),-6.75,1.55,-3.36); box(0.55,0.55,0.12,mat(0x6ab8dc),-4.65,1.55,-3.36);
-  // Red barn with roof
-  box(3.6,2.5,3.1,red,4.9,1.42,-4.7); box(3.85,0.2,3.35,wood,4.9,0.25,-4.7);
-  const barnRoof=new THREE.Mesh(new THREE.ConeGeometry(2.8,1.8,4),roof); barnRoof.position.set(4.9,3.35,-4.7); barnRoof.rotation.y=Math.PI/4; barnRoof.scale.set(1,1,0.82); scene.add(barnRoof);
-  box(1.35,1.85,0.14,wood,4.9,1.15,-3.1); box(0.12,1.85,0.15,cream,4.9,1.15,-3.0);
-  // Chicken coop
-  box(2.7,1.45,2.1,mat(0xd89a55),-6.4,0.9,2.2); box(3.0,0.16,2.4,wood,-6.4,0.18,2.2);
-  const coopRoof=new THREE.Mesh(new THREE.ConeGeometry(2.0,1.1,4),mat(0xd5a64d)); coopRoof.position.set(-6.4,2.15,2.2); coopRoof.rotation.y=Math.PI/4; coopRoof.scale.set(1,1,0.72); scene.add(coopRoof);
-  // Crop plots with neat rows
-  box(4.7,0.12,3.2,soil,-0.4,0.18,-5.4); for(let row=0;row<5;row++) for(let col=0;col<7;col++){ const x=-2.35+col*0.64,z=-6.55+row*0.55; const stem=box(0.11,0.55,0.11,mat(0x4f9c38),x,0.48,z); stem.rotation.z=0.1; sphere(0.16,yellow,x,0.78,z,0.7,1.1,0.7); }
-  // Bee garden
-  for(let i=0;i<5;i++){ const x=5.9+(i%3)*0.7,z=0.1+Math.floor(i/3)*0.7; box(0.48,0.58,0.48,yellow,x,0.47,z); box(0.5,0.12,0.5,wood,x,0.79,z); }
-  // Trees around edges
-  for(const [x,z] of [[-8,-7],[-8,6],[-3,6],[1,6],[8,-7]] as number[][]){ box(0.28,1.1,0.28,wood,x,0.65,z); sphere(0.95,grass2,x,1.75,z,1,1.05,1); sphere(0.58,grass,x+0.45,2.05,z+0.12); }
+  // Detailed gabled farm buildings inspired by polished isometric farming games.
+  const gabledBuilding = (x:number,z:number,w:number,d:number,h:number,wall:THREE.Material,roofMat:THREE.Material,trim:THREE.Material,doorMat:THREE.Material) => {
+    box(w,h,d,wall,x,0.18+h/2,z);
+    box(w+0.22,0.22,d+0.22,trim,x,0.28,z);
+    // two pitched roof planes and end gables
+    const roofWidth=Math.sqrt((w/2)*(w/2)+1.15*1.15);
+    const left=new THREE.Mesh(new THREE.BoxGeometry(roofWidth,0.2,d+0.5),roofMat);
+    left.position.set(x-w/4,0.18+h+0.58,z); left.rotation.z=-Math.atan2(1.15,w/2); left.castShadow=true; scene.add(left);
+    const right=new THREE.Mesh(new THREE.BoxGeometry(roofWidth,0.2,d+0.5),roofMat);
+    right.position.set(x+w/4,0.18+h+0.58,z); right.rotation.z=Math.atan2(1.15,w/2); right.castShadow=true; scene.add(right);
+    box(0.16,h*0.72,0.12,trim,x-w/2+0.12,0.3+h*0.36,z+d/2+0.08);
+    box(0.16,h*0.72,0.12,trim,x+w/2-0.12,0.3+h*0.36,z+d/2+0.08);
+    box(w*0.27,h*0.68,0.16,doorMat,x,0.28+h*0.34,z+d/2+0.1);
+    box(w*0.12,h*0.23,0.1,mat(0x70c7e5),x-w*0.31,0.35+h*0.68,z+d/2+0.1);
+    box(w*0.12,h*0.23,0.1,mat(0x70c7e5),x+w*0.31,0.35+h*0.68,z+d/2+0.1);
+    // roof ridge cap
+    box(0.22,0.22,d+0.58,trim,x,0.18+h+1.16,z);
+  };
+  // Main farmhouse with porch, steps, flower boxes and chimney.
+  gabledBuilding(-6.0,-4.7,3.7,3.0,2.25,cream,roof,wood,wood);
+  box(4.1,0.16,0.55,wood,-6.0,0.48,-2.95);
+  for(let i=0;i<5;i++) box(0.13,0.45,0.13,cream,-7.65+i*0.82,0.38,-2.65);
+  box(0.48,1.45,0.48,mat(0xa85c39),-7.15,3.1,-5.45);
+  const chimneyCap=cone(0.42,0.25,roof,-7.15,3.9,-5.45);
+  for(let i=0;i<7;i++) sphere(0.11,mat(0xd95748),-7.8+i*0.55,0.38,-3.15,1,0.65,1);
+  // Large red main barn, with broad timber doors and loft window.
+  gabledBuilding(4.8,-4.8,4.2,3.6,2.7,red,roof,cream,wood);
+  box(1.65,2.0,0.18,wood,4.8,1.3,-2.92);
+  box(0.1,1.9,0.12,cream,4.8,1.3,-2.8);
+  box(0.72,0.58,0.14,mat(0x77c8e6),4.8,2.7,-2.88);
+  // Separate chicken coop with straw roof and nesting windows.
+  gabledBuilding(-6.4,2.2,2.9,2.35,1.55,mat(0xd99c58),mat(0xd7ae53),wood,wood);
+  for(let i=0;i<3;i++) box(0.55,0.42,0.12,mat(0x5ca7c4),-7.2+i*0.8,1.1,3.43);
+  // Small sheep/goat shelter and pig shelter complete the animal-yard cluster.
+  gabledBuilding(-1.5,5.4,2.8,2.1,1.5,mat(0xd7c18e),mat(0xb96c42),wood,wood);
+  gabledBuilding(5.7,3.1,3.0,2.4,1.5,mat(0xd7a36d),mat(0xb94f42),wood,wood);
+  // Golden wheat field, vegetable beds and a sunflower patch.
+  box(4.7,0.12,3.2,soil,-0.4,0.18,-5.4);
+  for(let row=0;row<6;row++) for(let col=0;col<9;col++){
+    const x=-2.45+col*0.52,z=-6.75+row*0.5;
+    const stem=box(0.1,0.72,0.1,mat(0x7eaa35),x,0.55,z); stem.rotation.z=(col%2?0.12:-0.1);
+    sphere(0.17,mat(0xe9c44b),x,0.98,z,0.65,1.45,0.65);
+    for(let k=0;k<3;k++) sphere(0.055,mat(0xc99436),x+(k-1)*0.08,1.05,z+0.06);
+  }
+  box(4.5,0.12,2.8,soil,1.5,-1.9);
+  for(let row=0;row<4;row++) for(let col=0;col<8;col++){
+    const x=-0.42+col*0.55,z=-2.85+row*0.58;
+    sphere(0.2,mat(row%2?0xe97835:0x7da83a),x,0.42,z,1.1,0.75,1.1);
+    box(0.06,0.34,0.06,mat(0x478e3b),x,0.48,z-0.18);
+  }
+  box(3.0,0.12,2.1,soil,7.0,-5.0);
+  for(let row=0;row<3;row++) for(let col=0;col<5;col++){
+    const x=5.9+col*0.52,z=-5.7+row*0.58;
+    const stalk=box(0.1,0.95,0.1,mat(0x4b913a),x,0.67,z);
+    sphere(0.27,yellow,x,1.2,z,1,1.15,0.45);
+    sphere(0.12,mat(0x6a4328),x,1.21,z+0.12,1,1,0.4);
+    for(let a=0;a<8;a++){ const petal=sphere(0.09,mat(0xffdf42),x+Math.cos(a*Math.PI/4)*0.23,1.2+Math.sin(a*Math.PI/4)*0.23,z); petal.scale.set(1,1.3,0.7); }
+  }
+  // Bee garden with timber beehives and little flower clumps.
+  for(let i=0;i<6;i++){ const x=6.0+(i%3)*0.72,z=0.2+Math.floor(i/3)*0.78; box(0.52,0.62,0.52,yellow,x,0.49,z); box(0.58,0.13,0.58,wood,x,0.83,z); box(0.2,0.15,0.08,black,x,0.4,z+0.29); }
+  // Orchard trees with layered leafy crowns and visible fruit.
+  for(const [x,z] of [[-8,-7],[-8,5.8],[-4.2,7.5],[0.2,7.7],[8.2,-7], [9,4.7]] as number[][]){
+    box(0.34,1.35,0.34,wood,x,0.76,z);
+    sphere(1.05,grass2,x,1.9,z,1.0,1.0,0.95);
+    sphere(0.72,grass,x+0.48,2.08,z+0.2,1.0,0.95,1.0);
+    sphere(0.62,grass2,x-0.46,2.18,z-0.1,1.0,0.9,1.0);
+    for(let f=0;f<5;f++) sphere(0.105,mat(f%2?0xd94338:0xf0b73d),x+Math.cos(f*1.25)*0.72,1.8+(f%2)*0.34,z+Math.sin(f*1.25)*0.65);
+  }
+  // Decorative flower beds along paths.
+  for(let i=0;i<34;i++){
+    const x=-8.5+(i%17)*1.02,z=(i<17?3.9:7.8);
+    const stem=box(0.035,0.24,0.035,mat(0x438b3d),x,0.32,z);
+    sphere(0.14,mat(i%3===0?0xf05a89:i%3===1?0xffd64b:0xf7f0dc),x,0.48,z,1,0.7,1);
+  }
   // Animal low-poly figures
   const animal=(x:number,z:number,body:THREE.Material,head:THREE.Material,scale=1)=>{ const bodyMesh=sphere(0.55,body,x,0.78*scale,z,1.2,0.85,0.78); animated.push({ object: bodyMesh, baseY: bodyMesh.position.y }); const headMesh=sphere(0.34,head,x+0.48*scale,1.1*scale,z-0.05); animatePart(headMesh,0.07,0.0025,x+z); for(const dx of [-0.28,0.32]) for(const dz of [-0.25,0.25]) { const leg=box(0.13,0.48,0.13,black,x+dx*scale,0.28*scale,z+dz*scale); animatePart(leg,0.2,0.004,x+z+dx+dz); } sphere(0.07,black,x+0.69*scale,1.14*scale,z-0.2); };
   // fenced pasture
@@ -190,4 +257,4 @@ export function Farm3DScene({ onSelectBarn }: { onSelectBarn?: (key: string) => 
     <View style={styles.zoomControls}><Text onPress={()=>{cleanup.current?.zoom(0.86);}} style={styles.zoomButton}>＋</Text><Text onPress={()=>{cleanup.current?.zoom(1.16);}} style={styles.zoomButton}>－</Text></View>
   </View>;
 }
-const styles=StyleSheet.create({scene:{height:300,borderRadius:22,overflow:'hidden',backgroundColor:'#9bd66b',position:'relative'},zoomControls:{position:'absolute',zIndex:3,right:9,top:9,gap:7},backButton:{position:'absolute',zIndex:3,left:9,top:9,backgroundColor:'rgba(255,250,225,.95)',paddingHorizontal:12,paddingVertical:10,borderRadius:12},backButtonText:{color:'#31572d',fontWeight:'900',fontSize:12},zoomButton:{overflow:'hidden',textAlign:'center',textAlignVertical:'center',width:36,height:36,borderRadius:12,backgroundColor:'rgba(255,250,225,.92)',color:'#31572d',fontSize:24,fontWeight:'900'},overlay:{position:'absolute',zIndex:2,bottom:7,left:0,right:0,alignItems:'center',gap:5},overlayText:{backgroundColor:'rgba(255,250,225,.86)',color:'#31572d',fontWeight:'900',fontSize:12,paddingHorizontal:12,paddingVertical:5,borderRadius:12},});
+const styles=StyleSheet.create({scene:{height:370,borderRadius:22,overflow:'hidden',backgroundColor:'#9bd66b',position:'relative'},zoomControls:{position:'absolute',zIndex:3,right:9,top:9,gap:7},backButton:{position:'absolute',zIndex:3,left:9,top:9,backgroundColor:'rgba(255,250,225,.95)',paddingHorizontal:12,paddingVertical:10,borderRadius:12},backButtonText:{color:'#31572d',fontWeight:'900',fontSize:12},zoomButton:{overflow:'hidden',textAlign:'center',textAlignVertical:'center',width:36,height:36,borderRadius:12,backgroundColor:'rgba(255,250,225,.92)',color:'#31572d',fontSize:24,fontWeight:'900'},overlay:{position:'absolute',zIndex:2,bottom:7,left:0,right:0,alignItems:'center',gap:5},overlayText:{backgroundColor:'rgba(255,250,225,.86)',color:'#31572d',fontWeight:'900',fontSize:12,paddingHorizontal:12,paddingVertical:5,borderRadius:12},});
