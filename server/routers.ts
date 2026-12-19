@@ -7,6 +7,7 @@ import { hashPassword, verifyPassword, LIGHT_COST } from "./auth-local";
 import { sdk } from "./_core/sdk";
 import { ONE_YEAR_MS } from "../shared/const.js";
 import { ENV } from "./_core/env";
+import * as wallet from "./wallet";
 
 const requestInput = z.object({ currency: z.string().min(2).max(16), amount: z.number().positive().finite(), network: z.string().max(32).optional() });
 
@@ -147,7 +148,23 @@ export const appRouter = router({
   wallet: router({
     balances: protectedProcedure.query(({ ctx }) => db.getWalletBalances(ctx.user.id)),
     transactions: protectedProcedure.query(({ ctx }) => db.listTransactions(ctx.user.id)),
-    createDeposit: protectedProcedure.input(requestInput.extend({ currency: z.literal("USDT"), paymentMethod: z.string().max(64).optional() })).mutation(({ ctx, input }) => db.createDepositRequest({ userId: ctx.user.id, ...input })),
+    config: protectedProcedure.query(() => wallet.getWalletConfig()),
+    history: protectedProcedure.query(({ ctx }) => wallet.getWalletHistory(ctx.user.id)),
+    // طلب إيداع: يُسجَّل «قيد الانتظار» فقط ولا يُضاف أي رصيد قبل أن تتحقق الإدارة من وصول التحويل فعلياً.
+    createDeposit: protectedProcedure
+      .input(z.object({ currency: z.literal("USDT"), amount: z.number().positive().finite(), network: z.string().min(2).max(32), txid: z.string().trim().max(128).optional(), paymentMethod: z.string().max(64).optional() }))
+      .mutation(({ ctx, input }) => wallet.createDepositWithTxid({ userId: ctx.user.id, amount: input.amount, network: input.network, txid: input.txid })),
+    // USDT -> عملات المزرعة: بدون خصم، ذري، ومحمي من التكرار بمفتاح idempotencyKey.
+    convertUsdtToCoins: protectedProcedure
+      .input(z.object({ amount: z.string().regex(/^\d{1,12}(\.\d{1,8})?$/), idempotencyKey: z.string().min(16).max(64).regex(/^[A-Za-z0-9_-]+$/) }))
+      .mutation(({ ctx, input }) => wallet.convertUsdtToCoins(ctx.user.id, input.amount, input.idempotencyKey)),
+    // عملات المزرعة -> USDT والسحب: يرفضهما الخادم برسالة واضحة ما دام نظام الدفع الحقيقي غير مفعّل (لا تنفيذ وهمي، ولا خصم رصيد).
+    convertCoinsToUsdt: protectedProcedure
+      .input(z.object({ amount: z.string().regex(/^\d{1,12}(\.\d{1,8})?$/), idempotencyKey: z.string().min(16).max(64).regex(/^[A-Za-z0-9_-]+$/) }))
+      .mutation(() => { throw new TRPCError({ code: "PRECONDITION_FAILED", message: wallet.WALLET_CASHOUT.message }); }),
+    createWithdrawal: protectedProcedure
+      .input(z.object({ currency: z.literal("USDT"), amount: z.number().positive().finite(), network: z.string().min(2).max(32), address: z.string().trim().min(20).max(128) }))
+      .mutation(() => { throw new TRPCError({ code: "PRECONDITION_FAILED", message: wallet.WALLET_CASHOUT.message }); }),
     referralStats: protectedProcedure.query(({ ctx }) => db.getReferralStats(ctx.user.id)),
   }),
   admin: router({
