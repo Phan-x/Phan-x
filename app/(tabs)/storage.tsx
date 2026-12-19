@@ -1,7 +1,346 @@
-import { FlatList, StyleSheet, Text, View } from "react-native";
-import { ScreenContainer } from "@/components/screen-container";
+/**
+ * المخزن (إعادة تصميم كاملة بعناصر مقصوصة من التصميم المرجعي: assets/farm/storage).
+ *
+ * البيانات حقيقية فقط (farm.state) — لا توجد كميات تجريبية:
+ *  - المنتجات المصنّعة: ما جمعه اللاعب فعلاً من الحظائر، مجمّعاً بحسب نوع المنتج؛ الكمية = عدد عمليات الجمع المكتملة.
+ *    تتحدث تلقائياً (إعادة جلب كل 15 ثانية + عند التركيز + فور أي جمع من الحظيرة لأنها تُبطل farm.state).
+ *  - المحاصيل / العناصر / الديكور / الأدوات: لا يوجد لها جدول ولا نقاط نهاية في الخادم بعد، فتعرض «قريباً» ولا تعرض أي رقم.
+ *  - زر «استخدام»: لا توجد عملية استخدام للمنتجات في الخادم (الجمع يضيف قيمة الإنتاج إلى الرصيد مباشرة)،
+ *    فلا يُعرض الزر حتى لا يكون وهمياً. يُضاف عند تعريف وظيفة الاستخدام في الخادم.
+ *
+ * التمرير: الجذر ثابت (overflow hidden)، الشريط العلوي والعنوان والتبويبات وشريط الإجمالي خارج أي ScrollView،
+ * وقائمة المنتجات ScrollView وحيد بارتفاع محدود. لا يوجد شريط تبويبات سفلي (مخفي في _layout).
+ */
+import React, { useCallback, useMemo, useState } from "react";
+import { ActivityIndicator, Image, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { useFocusEffect, useRouter } from "expo-router";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/hooks/use-auth";
 import { ProductArt } from "@/components/farm-art";
-export default function FarmStorage(){const {user}=useAuth();const q=trpc.farm.state.useQuery(undefined,{enabled:!!user,refetchInterval:30000});const rows=q.data?.productions??[];const collected=rows.filter((p:any)=>p.collectedAt);const ready=rows.filter((p:any)=>!p.collectedAt);return <ScreenContainer className="px-0"><View style={s.page}><Text style={s.title}>المخزن</Text><Text style={s.sub}>رفوف منتجات مزرعتك وسجل الجمع</Text><View style={s.shelf}><Text style={s.shelfTitle}>الرفوف الخشبية</Text><View style={s.products}>{collected.slice(0,12).map((p:any)=><View key={p.id} style={s.item}><ProductArt type={p.productType} size={38} /><Text style={s.itemName}>{p.productName}</Text><Text style={s.itemAmount}>{Number(p.amount).toFixed(2)} عملة</Text></View>)}</View>{collected.length===0&&<Text style={s.emptyShelf}>ستظهر هنا المنتجات التي جمعتها من الحظائر</Text>}</View><View style={s.stats}><View><Text style={s.statNum}>{ready.length}</Text><Text style={s.statLabel}>جاهز للجمع</Text></View><View><Text style={s.statNum}>{collected.length}</Text><Text style={s.statLabel}>تم جمعه</Text></View></View><Text style={s.section}>سجل الإنتاج</Text><FlatList data={rows} keyExtractor={(p:any)=>String(p.id)} ListEmptyComponent={<Text style={s.empty}>لا يوجد إنتاج مسجل بعد.</Text>} renderItem={({item}:any)=><View style={s.row}><ProductArt type={item.productType} size={32} /><View style={{flex:1}}><Text style={s.rowTitle}>{item.productName}</Text><Text style={s.rowMeta}>{new Date(item.producedAt).toLocaleString()}</Text></View><View><Text style={s.rowValue}>{Number(item.amount).toFixed(2)}</Text><Text style={s.status}>{item.collectedAt?"تم الجمع":"جاهز للجمع"}</Text></View></View>}/></View></ScreenContainer>}
-const s=StyleSheet.create({page:{flex:1,backgroundColor:"#F5F1E3",padding:16},title:{fontSize:25,fontWeight:"900",color:"#263A25",textAlign:"right"},sub:{color:"#6B7C58",textAlign:"right",marginTop:4,marginBottom:16},shelf:{backgroundColor:"#E9D1A5",borderWidth:5,borderColor:"#A66D3C",borderRadius:16,padding:14,minHeight:180},shelfTitle:{fontWeight:"900",color:"#70421F",textAlign:"right",marginBottom:12},products:{flexDirection:"row",flexWrap:"wrap",gap:12},item:{backgroundColor:"#FFF8E8",padding:8,borderRadius:10,alignItems:"center",minWidth:88},itemName:{fontSize:10,fontWeight:"800",color:"#61452C",marginTop:3},itemAmount:{fontSize:9,color:"#287B3B"},emptyShelf:{textAlign:"center",color:"#8A6848",marginTop:24,fontSize:12},stats:{flexDirection:"row",justifyContent:"space-around",backgroundColor:"white",padding:14,borderRadius:15,marginVertical:16},statNum:{fontSize:23,fontWeight:"900",color:"#347D40",textAlign:"center"},statLabel:{fontSize:11,color:"#718064"},section:{fontSize:18,fontWeight:"900",color:"#263A25",textAlign:"right",marginBottom:10},row:{backgroundColor:"white",borderRadius:14,padding:12,marginBottom:8,flexDirection:"row",alignItems:"center",gap:10},rowTitle:{fontWeight:"900",color:"#263A25",textAlign:"right"},rowMeta:{fontSize:10,color:"#879078",marginTop:4,textAlign:"right"},rowValue:{fontWeight:"900",color:"#287B3B",textAlign:"right"},status:{fontSize:10,color:"#718064",textAlign:"right",marginTop:3},empty:{textAlign:"center",color:"#718064",marginTop:30}});
+
+const BG = require("../../assets/farm/world_land.jpg");
+const IMG = {
+  pill: require("../../assets/farm/ui/pill_slice.png"),
+  coin: require("../../assets/farm/ui/coin.png"),
+  star: require("../../assets/farm/ui/star.png"),
+  plus: require("../../assets/farm/ui/plus.png"),
+  usdt: require("../../assets/farm/profile/usdt.png"),
+  chest: require("../../assets/farm/storage/chest.png"),
+  close: require("../../assets/farm/storage/close.png"),
+  crate: require("../../assets/farm/storage/crate.png"),
+  wheat: require("../../assets/farm/storage/wheat.png"),
+  corn: require("../../assets/farm/storage/corn.png"),
+  tomato: require("../../assets/farm/storage/tomato.png"),
+  potato: require("../../assets/farm/storage/potato.png"),
+  lettuce: require("../../assets/farm/storage/lettuce.png"),
+  tabs: {
+    crops: require("../../assets/farm/storage/tab_crops.png"),
+    products: require("../../assets/farm/storage/tab_products.png"),
+    items: require("../../assets/farm/storage/tab_items.png"),
+    decor: require("../../assets/farm/storage/tab_decor.png"),
+    tools: require("../../assets/farm/storage/tab_tools.png"),
+  },
+};
+
+type TabKey = "crops" | "products" | "items" | "decor" | "tools";
+const TABS: { key: TabKey; label: string; hint: string }[] = [
+  { key: "crops", label: "المحاصيل", hint: "المحاصيل" },
+  { key: "products", label: "المنتجات المصنّعة", hint: "" },
+  { key: "items", label: "العناصر", hint: "العناصر" },
+  { key: "decor", label: "الديكور", hint: "الديكور" },
+  { key: "tools", label: "الأدوات", hint: "الأدوات" },
+];
+const C = { wood: "#8A5530", woodDark: "#5C3719", woodMid: "#B87A3F", plank: "#D9A25F", cream: "#FFF3D2", edge: "#E8C98A", ink: "#5A3A12", green: "#46C13A", greenDark: "#2E8F25" };
+
+const fmt = (n: number, d = 2) => n.toLocaleString("en-US", { maximumFractionDigits: d });
+const short = (n: number) => (n >= 1e6 ? `${fmt(n / 1e6, 2)}M` : fmt(n, 2));
+
+const webScroll = (axis: "x" | "y") => (Platform.OS === "web" ? ({ dataSet: { stScroll: axis } } as any) : {});
+const webScrollStyle: any = Platform.OS === "web" ? { overscrollBehavior: "contain" } : null;
+const webRoot: any = Platform.OS === "web" ? { position: "fixed", top: 0, left: 0, right: 0, bottom: 0, height: "100dvh", zIndex: 50 } : null;
+
+/** ويب: يمنع تمرير الصفحة نفسها ما دام المخزن مفتوحاً ويحبس التمرير داخل منطقته؛ يُزال عند المغادرة. */
+function useWebLock() {
+  useFocusEffect(
+    useCallback(() => {
+      if (Platform.OS !== "web" || typeof document === "undefined") return;
+      const st = document.createElement("style");
+      st.setAttribute("data-st-lock", "1");
+      st.textContent =
+        "html,body{overflow:hidden!important;overscroll-behavior:none!important;height:100%!important}" +
+        "[data-st-scroll]{overscroll-behavior:contain;-webkit-overflow-scrolling:touch}" +
+        '[data-st-scroll="y"]{touch-action:pan-y}[data-st-scroll="x"]{touch-action:pan-x}';
+      document.head.appendChild(st);
+      return () => { st.remove(); };
+    }, []),
+  );
+}
+
+function HudPill({ icon, value, width, onPlus }: { icon: any; value: string; width: number; onPlus: () => void }) {
+  return (
+    <View style={[s.pill, { width }]}>
+      <Image source={IMG.pill} resizeMode="stretch" style={StyleSheet.absoluteFill} />
+      <Image source={icon} resizeMode="contain" style={s.pillIcon} />
+      <Text style={s.pillText} numberOfLines={1} adjustsFontSizeToFit>{value}</Text>
+      <Pressable onPress={onPlus} hitSlop={6} style={s.pillPlus}><Image source={IMG.plus} resizeMode="stretch" style={{ width: "100%", height: "100%" }} /></Pressable>
+    </View>
+  );
+}
+
+export default function FarmStorage() {
+  const { user } = useAuth();
+  const router = useRouter();
+  const insets = useSafeAreaInsets();
+  useWebLock();
+
+  const state = trpc.farm.state.useQuery(undefined, { enabled: !!user, refetchInterval: 15000, refetchOnWindowFocus: true });
+  const balances = trpc.wallet.balances.useQuery(undefined, { enabled: !!user, refetchInterval: 30000 });
+
+  const [tab, setTab] = useState<TabKey>("products");
+  const [box, setBox] = useState({ w: 800, h: 500 });
+
+  const animals: any[] = state.data?.animals ?? [];
+  const rows: any[] = state.data?.productions ?? [];
+  const wallet = Number(state.data?.wallet ?? 0);
+  const usdt = Number((balances.data ?? []).find((b: any) => b.currency === "USDT")?.amount ?? 0);
+  const level = 1 + Math.floor(animals.length / 3);
+  const progress = animals.length % 3;
+
+  const collected = useMemo(() => rows.filter((p) => p.collectedAt), [rows]);
+  const ready = useMemo(() => rows.filter((p) => !p.collectedAt), [rows]);
+  // المخزون الحقيقي: عدد ما جُمع من كل نوع منتج
+  const stock = useMemo(() => {
+    const m = new Map<string, { type: string; name: string; qty: number; value: number; ready: number }>();
+    for (const p of rows) {
+      const e = m.get(p.productType) ?? { type: p.productType, name: p.productName, qty: 0, value: 0, ready: 0 };
+      if (p.collectedAt) { e.qty += 1; e.value += Number(p.amount); } else e.ready += 1;
+      m.set(p.productType, e);
+    }
+    return [...m.values()].sort((a, b) => b.qty - a.qty || a.name.localeCompare(b.name));
+  }, [rows]);
+  const total = collected.length;
+
+  /* ---- القياسات: التصميم المرجعي 1672×941 ---- */
+  const wide = box.w >= 600;
+  const k = wide ? Math.max(0.36, Math.min(1.1, box.h / 941, box.w / 1400)) : 0.5;
+  const f = (n: number, min: number) => Math.max(min, Math.round(n * k));
+  const topH = Math.max(36, Math.min(56, Math.round(86 * k)));
+  const headH = Math.max(60, Math.round(165 * k));
+  const tabH = Math.max(40, Math.round(88 * k));
+  const footH = Math.max(40, Math.round(84 * k));
+  const closeS = Math.max(36, Math.round(96 * k));
+  const pillW = Math.max(96, Math.min(180, Math.floor((box.w - 16 - 130 - closeS) / 2.5)));
+  const lvlBarW = box.w < 480 ? 54 : 78;
+
+  const [paneW, setPaneW] = useState(0);
+  const gap = f(22, 8), pad = f(26, 10);
+  const inner = Math.max(0, paneW - 6 - (Platform.OS === "web" ? 16 : 0) - pad * 2);
+  const minCard = wide ? Math.max(120, Math.round(250 * k)) : 130;
+  const cols = Math.max(1, Math.min(5, Math.floor((inner + gap) / (minCard + gap))));
+  const cardW = Math.max(110, Math.floor((inner - gap * (cols - 1)) / cols) - 1);
+  const c = Math.min(1.1, cardW / 255);
+  const cf = (n: number, min: number) => Math.max(min, Math.round(n * c));
+  const art = cf(200, 64);
+
+  const cur = TABS.find((t) => t.key === tab)!;
+  const loading = state.isLoading && !rows.length;
+
+  return (
+    <View
+      style={[s.root, webRoot, { paddingTop: insets.top, paddingLeft: insets.left, paddingRight: insets.right, paddingBottom: Math.max(insets.bottom, 4) }]}
+      onLayout={(e) => { const { width, height } = e.nativeEvent.layout; setBox({ w: width, h: height }); }}
+    >
+      {/* خلفية ريفية ثابتة (خارج أي ScrollView) */}
+      <Image source={BG} resizeMode="cover" pointerEvents="none" style={StyleSheet.absoluteFill} />
+      <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: "rgba(255,244,214,0.16)" }]} />
+
+      {/* ===== الرصيد والمستوى (ثابت) + زر الإغلاق ===== */}
+      <View style={[s.hud, { height: topH }]}>
+        <View style={[s.levelWrap, { height: topH }]}>
+          <View style={[s.levelBar, { height: topH - 10, marginLeft: topH / 2, width: lvlBarW, paddingLeft: topH * 0.55 }]}>
+            <View style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: `${Math.max(14, (progress / 3) * 100)}%`, backgroundColor: "#34C4F9" }} />
+            <Text style={s.levelBarText}>{progress} / 3</Text>
+          </View>
+          <View style={[s.levelStar, { width: topH + 6, height: topH + 6 }]}>
+            <Image source={IMG.star} resizeMode="contain" style={StyleSheet.absoluteFill} />
+            <Text style={s.levelNum}>{level}</Text>
+          </View>
+        </View>
+        <HudPill icon={IMG.coin} value={short(wallet)} width={pillW} onPlus={() => router.push("/receive")} />
+        <HudPill icon={IMG.usdt} value={short(usdt)} width={pillW} onPlus={() => router.push("/receive")} />
+        <View style={{ flex: 1 }} />
+        <Pressable onPress={() => router.replace("/(tabs)")} accessibilityRole="button" accessibilityLabel="إغلاق المخزن والعودة إلى المزرعة" hitSlop={8} style={({ pressed }) => [{ width: closeS, height: closeS, marginTop: 4 }, pressed && { transform: [{ scale: 0.92 }] }]}>
+          <Image source={IMG.close} resizeMode="contain" style={{ width: "100%", height: "100%" }} />
+        </Pressable>
+      </View>
+
+      {/* ===== عنوان «المخزن» (ثابت) ===== */}
+      <View style={[s.head, { height: headH }]}>
+        <View style={[s.plank, { borderRadius: f(36, 14), marginLeft: Math.round(headH * 0.9) }]}>
+          <View style={[s.plankShine, { borderRadius: f(30, 12) }]} />
+          <Text style={[s.plankText, { fontSize: f(120, 26) }]} numberOfLines={1} adjustsFontSizeToFit>المخزن</Text>
+        </View>
+        <Image source={IMG.chest} resizeMode="contain" style={[s.chest, { width: Math.round(headH * 1.15), height: Math.round(headH * 1.1) }]} />
+        {wide && box.w >= 820 ? (
+          <View style={[s.note, { width: Math.round(380 * k), borderRadius: f(18, 10) }]}>
+            <Text style={[s.noteText, { fontSize: f(26, 10.5) }]} numberOfLines={2}>رفوف منتجات مزرعتك وسجل الجمع</Text>
+          </View>
+        ) : null}
+      </View>
+
+      {/* ===== الإطار الخشبي: تبويبات + قائمة المنتجات ===== */}
+      <View style={[s.frame, { borderRadius: f(40, 16) }]}>
+        <View style={{ height: tabH + 12 }}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} bounces={false} overScrollMode="never" nestedScrollEnabled contentContainerStyle={{ flexGrow: 1, justifyContent: "center", gap: f(14, 6), paddingHorizontal: 10, alignItems: "center" }} {...webScroll("x")}>
+            {[...TABS].reverse().map((t) => {
+              const on = t.key === tab;
+              return (
+                <Pressable key={t.key} onPress={() => setTab(t.key)} accessibilityRole="tab" accessibilityState={{ selected: on }} style={({ pressed }) => [s.tab, { height: tabH, borderRadius: f(24, 12), paddingHorizontal: f(22, 10) }, on ? s.tabOn : s.tabOff, pressed && { opacity: 0.9 }]}>
+                  <Text style={[s.tabText, { fontSize: f(34, 12.5) }, on ? { color: "#fff" } : { color: C.ink }]} numberOfLines={1}>{t.label}</Text>
+                  <Image source={IMG.tabs[t.key]} resizeMode="contain" style={{ width: f(60, 24), height: f(60, 24) }} />
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        </View>
+
+        <View style={[s.pane, { borderRadius: f(30, 12) }]} onLayout={(e) => setPaneW(e.nativeEvent.layout.width)}>
+          <ScrollView
+            key={tab}
+            style={[{ flex: 1 }, webScrollStyle]}
+            contentContainerStyle={{ padding: pad, paddingBottom: f(30, 16), gap: f(26, 12) }}
+            showsVerticalScrollIndicator={Platform.OS === "web"}
+            nestedScrollEnabled
+            bounces={false}
+            overScrollMode="never"
+            {...webScroll("y")}
+          >
+            {state.error ? <View style={s.err}><Text style={s.errText}>تعذر تحميل المخزن: {String(state.error.message)}</Text></View> : null}
+            {loading ? <View style={{ paddingVertical: 40 }}><ActivityIndicator size="large" color={C.woodDark} /></View> : null}
+
+            {tab === "products" && !loading ? (
+              stock.length ? (
+                <>
+                  <View style={[s.grid, { gap }]}>
+                    {stock.map((it) => (
+                      <View key={it.type} style={[s.card, { width: cardW, borderRadius: cf(30, 14), padding: cf(12, 8), gap: cf(6, 3) }]}>
+                        <Text style={[s.cardName, { fontSize: cf(32, 13) }]} numberOfLines={1}>{it.name}</Text>
+                        <View style={[s.circle, { width: art + cf(30, 10), height: art + cf(30, 10), borderRadius: art }]}><ProductArt type={it.type} size={art} /></View>
+                        <View style={[s.qty, { borderRadius: cf(20, 10), paddingHorizontal: cf(24, 10) }]}><Text style={[s.qtyText, { fontSize: cf(32, 14) }]}>{fmt(it.qty, 0)}</Text></View>
+                        <Text style={[s.cardSub, { fontSize: cf(21, 10) }]} numberOfLines={1}>{it.ready > 0 ? `جاهز للجمع: ${it.ready}` : `القيمة المجموعة: ${fmt(it.value)} عملة`}</Text>
+                      </View>
+                    ))}
+                  </View>
+
+                  <Text style={[s.logTitle, { fontSize: f(36, 15) }]}>سجل الإنتاج</Text>
+                  <View style={{ gap: f(10, 6) }}>
+                    {rows.slice(0, 40).map((p) => (
+                      <View key={p.id} style={[s.logRow, { borderRadius: f(20, 10) }]}>
+                        <ProductArt type={p.productType} size={f(54, 28)} />
+                        <View style={{ flex: 1 }}>
+                          <Text style={[s.logName, { fontSize: f(28, 12.5) }]}>{p.productName}</Text>
+                          <Text style={[s.logMeta, { fontSize: f(22, 10) }]}>{new Date(p.producedAt).toLocaleString("ar")}</Text>
+                        </View>
+                        <View style={{ alignItems: "flex-end" }}>
+                          <Text style={[s.logVal, { fontSize: f(28, 12.5) }]}>{Number(p.amount).toFixed(2)}</Text>
+                          <Text style={[s.logStatus, { fontSize: f(22, 10) }, p.collectedAt ? null : { color: "#287B3B", fontWeight: "900" }]}>{p.collectedAt ? "تم الجمع" : "جاهز للجمع"}</Text>
+                        </View>
+                      </View>
+                    ))}
+                  </View>
+                </>
+              ) : (
+                <View style={s.empty}>
+                  <Image source={IMG.crate} resizeMode="contain" style={{ width: 80, height: 80 }} />
+                  <Text style={s.emptyTitle}>المخزن فارغ</Text>
+                  <Text style={s.emptyText}>ستظهر هنا المنتجات التي تجمعها من الحظائر.</Text>
+                </View>
+              )
+            ) : null}
+
+            {tab !== "products" ? (
+              <View style={s.empty}>
+                <View style={s.soonRow}>
+                  {[IMG.wheat, IMG.corn, IMG.tomato, IMG.potato, IMG.lettuce].map((src, i) => <Image key={i} source={src} resizeMode="contain" style={{ width: 54, height: 54, opacity: tab === "crops" ? 0.35 : 0 }} />)}
+                </View>
+                <Text style={s.emptyTitle}>قريباً</Text>
+                <Text style={s.emptyText}>لا توجد عناصر في قسم «{cur.hint}» حالياً.</Text>
+              </View>
+            ) : null}
+          </ScrollView>
+        </View>
+      </View>
+
+      {/* ===== إجمالي العناصر (ثابت) ===== */}
+      <View style={[s.footer, { height: footH }]}>
+        <View style={[s.total, { borderRadius: f(40, 14), paddingHorizontal: f(30, 14) }]}>
+          <Image source={IMG.crate} resizeMode="contain" style={{ width: f(60, 24), height: f(60, 24) }} />
+          <Text style={[s.totalText, { fontSize: f(34, 13) }]} numberOfLines={1} adjustsFontSizeToFit>
+            {"إجمالي العناصر في المخزن: "}<Text style={s.totalNum}>{fmt(total, 0)}</Text>{" قطعة"}
+          </Text>
+          {ready.length > 0 && wide ? <Text style={[s.readyText, { fontSize: f(26, 10.5) }]}>• جاهز للجمع: {ready.length}</Text> : null}
+        </View>
+      </View>
+    </View>
+  );
+}
+
+const rtl = { writingDirection: "rtl" as const };
+const s = StyleSheet.create({
+  /* direction: ltr يثبّت التخطيط كما في التصميم المرجعي؛ النصوص العربية تبقى RTL */
+  root: { flex: 1, overflow: "hidden", backgroundColor: "#7DBB4A", direction: "ltr" },
+  hud: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 8, paddingTop: 4 },
+  levelWrap: { flexDirection: "row", alignItems: "center" },
+  levelBar: { borderRadius: 14, backgroundColor: "#C7C3B8", borderWidth: 2, borderColor: "#EEF0E8", overflow: "hidden", justifyContent: "center" },
+  levelBarText: { textAlign: "center", fontSize: 12, fontWeight: "900", color: "#fff", textShadowColor: "rgba(60,70,80,0.9)", textShadowRadius: 3, textShadowOffset: { width: 0, height: 1 } },
+  levelStar: { position: "absolute", left: 0, alignItems: "center", justifyContent: "center" },
+  levelNum: { fontSize: 18, fontWeight: "900", color: "#fff", textShadowColor: "#1D5FA8", textShadowRadius: 3, textShadowOffset: { width: 0, height: 1.5 } },
+  pill: { height: 34, borderRadius: 17, overflow: "hidden", borderWidth: 1.5, borderColor: "#B98A45", flexDirection: "row", alignItems: "center", paddingLeft: 32, paddingRight: 32 },
+  pillIcon: { position: "absolute", left: 2, top: 1, width: 30, height: 30 },
+  pillText: { flex: 1, textAlign: "center", fontSize: 15, fontWeight: "900", color: "#6B4423" },
+  pillPlus: { position: "absolute", right: 2, top: 2, width: 28, height: 28 },
+
+  head: { marginTop: 4, marginHorizontal: 10, flexDirection: "row", alignItems: "center", justifyContent: "center", zIndex: 3 },
+  plank: { flex: 1, height: "82%", backgroundColor: "#C07A35", borderWidth: 4, borderColor: "#8A5530", alignItems: "center", justifyContent: "center", paddingLeft: 20, paddingRight: 20 },
+  plankShine: { position: "absolute", left: 6, right: 6, top: 5, height: "36%", backgroundColor: "rgba(255,255,255,0.14)" },
+  plankText: { color: "#fff", fontWeight: "900", textAlign: "center", textShadowColor: "#6B3F18", textShadowRadius: 5, textShadowOffset: { width: 0, height: 3 }, ...rtl },
+  chest: { position: "absolute", left: 0 },
+  note: { marginLeft: 10, paddingHorizontal: 12, paddingVertical: 10, backgroundColor: "#F3D79A", borderWidth: 3, borderColor: "#C69248", justifyContent: "center" },
+  noteText: { color: "#5A3A12", fontWeight: "800", textAlign: "center", ...rtl },
+
+  frame: { flex: 1, marginHorizontal: 8, marginTop: 4, backgroundColor: C.plank, borderWidth: 4, borderColor: C.woodMid, overflow: "hidden", paddingTop: 8 },
+  tab: { flexDirection: "row", alignItems: "center", gap: 8, borderWidth: 2, borderBottomWidth: 4 },
+  tabOn: { backgroundColor: "#3FAE34", borderColor: C.greenDark },
+  tabOff: { backgroundColor: "#F1D9A8", borderColor: "#D9B574" },
+  tabText: { fontWeight: "900", ...rtl },
+
+  pane: { flex: 1, marginHorizontal: 8, marginBottom: 8, backgroundColor: "rgba(255,243,210,0.9)", borderWidth: 3, borderColor: C.edge, overflow: "hidden" },
+  grid: { flexDirection: "row", flexWrap: "wrap", justifyContent: "center" },
+  card: { backgroundColor: "#FDEBC6", borderWidth: 2.5, borderBottomWidth: 5, borderColor: C.edge, alignItems: "center" },
+  cardName: { fontWeight: "900", color: "#3F2C10", textAlign: "center", ...rtl },
+  circle: { backgroundColor: "#F6DDAE", alignItems: "center", justifyContent: "center" },
+  qty: { backgroundColor: "rgba(92,55,25,0.22)", paddingVertical: 2, marginTop: -6 },
+  qtyText: { fontWeight: "900", color: "#3F2C10" },
+  cardSub: { fontWeight: "800", color: "#7A6A4A", textAlign: "center", ...rtl },
+
+  logTitle: { fontWeight: "900", color: "#5C3719", textAlign: "right", ...rtl },
+  logRow: { flexDirection: "row", alignItems: "center", gap: 10, backgroundColor: "#FFF8E4", borderWidth: 2, borderColor: C.edge, paddingHorizontal: 12, paddingVertical: 8 },
+  logName: { fontWeight: "900", color: "#3F2C10", textAlign: "right", ...rtl },
+  logMeta: { color: "#8A7A58", textAlign: "right", marginTop: 2, ...rtl },
+  logVal: { fontWeight: "900", color: "#287B3B" },
+  logStatus: { color: "#718064", marginTop: 2, ...rtl },
+
+  empty: { alignItems: "center", gap: 6, paddingVertical: 28 },
+  soonRow: { flexDirection: "row", gap: 8 },
+  emptyTitle: { fontSize: 22, fontWeight: "900", color: C.woodDark, ...rtl },
+  emptyText: { fontSize: 13, fontWeight: "700", color: "#7A6A4A", textAlign: "center", ...rtl },
+  err: { backgroundColor: "#FDE8E4", borderColor: "#E5352B", borderWidth: 1.5, borderRadius: 12, padding: 10 },
+  errText: { color: "#8E1F18", fontSize: 12, fontWeight: "800", textAlign: "right", ...rtl },
+
+  footer: { marginTop: 6, marginBottom: 4, alignItems: "center", justifyContent: "center" },
+  total: { height: "88%", flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 12, backgroundColor: "#7A4A25", borderWidth: 3, borderColor: "#5C3719", maxWidth: "96%" },
+  totalText: { color: "#FFF1D0", fontWeight: "900", flexShrink: 1, ...rtl },
+  totalNum: { color: "#FFE14D", fontWeight: "900" },
+  readyText: { color: "#FFD98A", fontWeight: "900", ...rtl },
+});
