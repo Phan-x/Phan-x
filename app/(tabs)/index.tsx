@@ -126,7 +126,6 @@ export default function FarmScreen() {
           if (prod) out.push(<View key={`b${a.id}`} style={{ position: "absolute", left: x * sc - 15, top: (y - 120) * sc, zIndex: 9600 }}><Bob><Pressable onPress={() => doCollect(x, y - 120, prod.id)} hitSlop={10} style={s.bubble}><ProductArt type={prod.productType} size={24} /></Pressable></Bob></View>);
           return;
         }
-        const bubble = prod ? <View style={{ position: "absolute", left: w / 2 - 15, top: -30 }}><Bob><Pressable onPress={() => doCollect(x, y - h * 0.9 / sc, prod.id)} hitSlop={10} style={s.bubble}><ProductArt type={prod.productType} size={24} /></Pressable></Bob></View> : null;
         out.push(
           <View key={`a${a.id}`} style={{ position: "absolute", left: x * sc - w / 2, top: y * sc - h, width: w, height: h, zIndex: Math.round(y) }}>
             <WalkingAnimal type={key} w={w} h={h} sc={sc} home={[x, y]} area={key === "pig" ? WORLD.pen : WORLD.pasture} seed={a.id + i} onPress={() => setOpenCat(key)}>{bubble}</WalkingAnimal>
