@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Alert, Animated, Easing, Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Animated, Easing, Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import Svg, { Defs, Ellipse, LinearGradient, Path, Polygon, Polyline, Rect, Stop } from "react-native-svg";
 import { useRouter } from "expo-router";
 import { ScreenContainer } from "@/components/screen-container";
@@ -29,22 +29,22 @@ function Fence({ poly }: { poly: number[][] }) {
     {posts.map(([x, y], i) => <Rect key={i} x={x - 4} y={y - 26} width={8} height={26} rx={2} fill="#FFFFFF" stroke="#B9B9AE" strokeWidth={1.4} />)}
   </>);
 }
-const Ground = React.memo(function Ground({ s }: { s: number }) {
+const Ground = React.memo(function Ground({ s, oy, h }: { s: number; oy: number; h: number }) {
   const dots = useMemo(() => Array.from({ length: 70 }, (_, i) => [(i * 997) % WW, (i * 613) % WH, 40 + ((i * 37) % 70), i % 2]), []);
   return (
-    <Svg width={WW * s} height={WH * s} viewBox={`0 0 ${WW} ${WH}`} style={{ position: "absolute", left: 0, top: 0 }}>
+    <Svg width={WW * s} height={h} viewBox={`0 ${-oy / s} ${WW} ${h / s}`} style={{ position: "absolute", left: 0, top: -oy }}>
       <Defs>
         <LinearGradient id="gr" x1="0" y1="0" x2="1" y2="1"><Stop offset="0" stopColor="#82CC4B" /><Stop offset="1" stopColor="#68B63C" /></LinearGradient>
         <LinearGradient id="wt" x1="0" y1="0" x2="0" y2="1"><Stop offset="0" stopColor="#38B6E8" /><Stop offset="1" stopColor="#1B7FD0" /></LinearGradient>
       </Defs>
-      <Rect width={WW} height={WH} fill="url(#gr)" />
+      <Rect x={0} y={-oy / s - 20} width={WW} height={h / s + 40} fill="url(#gr)" />
       {dots.map(([x, y, r, k], i) => <Ellipse key={i} cx={x} cy={y} rx={r} ry={r * 0.45} fill={k ? "#8FD65A" : "#5FAA35"} opacity={0.35} />)}
       {/* الشاطئ والبحر: يمين */}
-      <Path d="M1672,0 L1672,941 L1520,941 C1450,830 1470,720 1535,640 C1470,560 1480,440 1520,360 C1470,260 1555,130 1480,0Z" fill="#F0D98E" />
-      <Path d="M1672,0 L1672,941 L1565,941 C1505,830 1515,720 1580,640 C1525,560 1535,440 1575,360 C1530,260 1600,130 1540,0Z" fill="url(#wt)" />
+      <Path d="M1672,-1500 L1672,2500 L1520,2500 L1520,941 C1450,830 1470,720 1535,640 C1470,560 1480,440 1520,360 C1470,260 1555,130 1480,0 L1480,-1500Z" fill="#F0D98E" />
+      <Path d="M1672,-1500 L1672,2500 L1565,2500 L1565,941 C1505,830 1515,720 1580,640 C1525,560 1535,440 1575,360 C1530,260 1600,130 1540,0 L1540,-1500Z" fill="url(#wt)" />
       {/* البحر: أسفل اليسار */}
-      <Path d="M0,941 L0,630 C90,690 170,760 280,805 C350,860 410,905 470,941Z" fill="#F0D98E" />
-      <Path d="M0,941 L0,690 C80,745 150,805 250,845 C310,890 360,920 405,941Z" fill="url(#wt)" />
+      <Path d="M0,2500 L0,630 C90,690 170,760 280,805 C350,860 410,905 470,941 L720,1100 L720,2500Z" fill="#F0D98E" />
+      <Path d="M0,2500 L0,690 C80,745 150,805 250,845 C310,890 360,920 405,941 L640,1100 L640,2500Z" fill="url(#wt)" />
       {/* حجارة الطرق */}
       {WORLD.paths.map((d, i) => <Path key={i} d={d} stroke="#EADFB8" strokeWidth={24} strokeDasharray="1 34" strokeLinecap="round" fill="none" opacity={0.9} />)}
       {/* حوض ماء */}
@@ -101,6 +101,8 @@ export default function FarmScreen() {
   const [tasksOpen, setTasksOpen] = useState(false);
   const [floats, setFloats] = useState<{ id: number; text: string; x: number; y: number }[]>([]);
   const [now, setNow] = useState(Date.now());
+  const [toast, setToast] = useState<string | null>(null);
+  useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(null), 3500); return () => clearTimeout(t); }, [toast]);
   const scroller = useRef<ScrollView>(null);
   const didCenter = useRef(false);
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 30000); return () => clearInterval(t); }, []);
@@ -112,11 +114,15 @@ export default function FarmScreen() {
       setFloats((f) => [...f, { id: Date.now(), text: `+${Number(r.amount).toFixed(2)}`, x: lastPos.current.x, y: lastPos.current.y }]);
       await Promise.all([utils.farm.state.invalidate(), utils.wallet.balances.invalidate(), utils.wallet.transactions.invalidate()]);
     },
-    onError: (e) => Alert.alert("تعذر الجمع", e.message),
+    onError: (e) => setToast(`تعذر الجمع: ${e.message}`),
   });
 
-  const sc = box.h / WH;              // مقياس العالم
+  // مقياس العالم: صغير بما يكفي ليظهر جزء كبير من المزرعة على الهاتف، والباقي بالتمرير الأفقي
+  const sc = Math.min(box.h / WH, Math.max(0.3, box.w / 820));
   const worldW = WW * sc;
+  const worldH = WH * sc;
+  const oy = Math.max(0, box.h - worldH - 92);   // مساحة عشب للشريط العلوي، والأزرار السفلية فوق الأرض
+  const chipScale = Math.min(1, Math.max(0.85, sc * 2));
   const animals: any[] = state.data?.animals ?? [];
   const productions: any[] = state.data?.productions ?? [];
   const pending = useMemo(() => productions.filter((p) => !p.collectedAt), [productions]);
@@ -150,34 +156,39 @@ export default function FarmScreen() {
             <Pressable onPress={() => setOpenCat(key)} style={{ flex: 1 }}>
               <Wander seed={a.id + i}><AnimalArt type={key} size={w} /></Wander>
             </Pressable>
-            {prod ? <View style={{ position: "absolute", left: w / 2 - 17, top: -34 }}><Bob><Pressable onPress={() => doCollect(x, y - h * 0.9 / sc, prod.id)} hitSlop={10} style={s.bubble}><ProductArt type={prod.productType} size={24} /></Pressable></Bob></View> : null}
+            {prod ? <View style={{ position: "absolute", left: w / 2 - 15, top: -30 }}><Bob><Pressable onPress={() => doCollect(x, y - h * 0.9 / sc, prod.id)} hitSlop={10} style={s.bubble}><ProductArt type={prod.productType} size={24} /></Pressable></Bob></View> : null}
           </View>,
         );
       });
       const [lx, ly] = c.label;
       out.push(
-        <Pressable key={`l${key}`} onPress={() => (list.length === 0 ? router.push("/(tabs)/store") : setOpenCat(key))} style={[s.chip, { left: lx * sc - 62, top: ly * sc, zIndex: 9000 }]}>
-          <Text style={s.chipText}>{c.name}{list.length > 4 ? ` +${list.length - 4}` : ""}</Text>
-          {list.length === 0 ? <Text style={s.chipSub}>اضغط للشراء</Text> : null}
-        </Pressable>,
+        <View key={`l${key}`} pointerEvents="box-none" style={{ position: "absolute", left: lx * sc - 70, top: ly * sc, width: 140, alignItems: "center", zIndex: 9000 }}>
+          <Pressable onPress={() => (list.length === 0 ? router.push("/(tabs)/store") : setOpenCat(key))} hitSlop={6} style={[s.chip, { transform: [{ scale: chipScale }] }]}>
+            <Text style={s.chipText} numberOfLines={1}>{c.name}</Text>
+            {list.length === 0 ? <View style={s.chipPlus}><Text style={s.chipPlusText}>+</Text></View> : list.length > 4 ? <Text style={s.chipMore}>+{list.length - 4}</Text> : null}
+          </Pressable>
+        </View>,
       );
     });
     return out;
-  }, [animals, pendingByAnimal, sc]);
+  }, [animals, pendingByAnimal, sc, chipScale]);
 
   return (
     <ScreenContainer className="px-0" edges={["top", "left", "right"]}>
       <View style={s.field} onLayout={(e) => { const { width, height } = e.nativeEvent.layout; setBox({ w: width, h: height }); }}>
         <ScrollView ref={scroller} horizontal showsHorizontalScrollIndicator={false} bounces={false}
           contentContainerStyle={{ width: worldW, height: box.h }}
-          onContentSizeChange={() => { if (!didCenter.current && worldW > box.w) { didCenter.current = true; scroller.current?.scrollTo({ x: (worldW - box.w) / 2, animated: false }); } }}>
+          onContentSizeChange={() => { if (!didCenter.current && worldW > box.w) { didCenter.current = true; scroller.current?.scrollTo({ x: Math.max(0, Math.min(worldW - box.w, 560 * sc - box.w / 2)), animated: false }); } }}>
           <View style={{ width: worldW, height: box.h }}>
-            <Ground s={sc} />
+            <View style={{ position: "absolute", left: 0, top: oy, width: worldW, height: worldH }}>
+            <Ground s={sc} oy={oy} h={box.h} />
             {items}
             {floats.map((f) => <FloatText key={f.id} text={f.text} x={f.x} y={f.y} onDone={() => setFloats((l) => l.filter((q) => q.id !== f.id))} />)}
+            </View>
           </View>
         </ScrollView>
 
+        {toast ? <View style={[s.errBar, { top: undefined, bottom: 100, left: 12, right: 12 }]}><Text style={s.errBarText}>{toast}</Text></View> : null}
         {state.error ? <View style={s.errBar}><Text style={s.errBarText}>تعذر تحميل المزرعة: {state.error.message}</Text></View> : null}
         {/* ===== الشريط العلوي ===== */}
         <View style={s.topBar} pointerEvents="box-none">
@@ -232,7 +243,14 @@ export default function FarmScreen() {
             const list = animals.filter((a) => a.animalType === openCat);
             return (<>
               <View style={s.modalHead}><Text style={s.modalTitle}>{c.name}</Text><Pressable onPress={() => setOpenCat(null)} style={s.close}><Text style={s.closeText}>×</Text></Pressable></View>
-              {list.length === 0 ? <Text style={s.empty}>لا حيوانات هنا بعد. اشترِ من المتجر.</Text> : list.map((a) => {
+              <View style={s.tabs}>
+                {CAT_KEYS.map((k) => (
+                  <Pressable key={k} onPress={() => setOpenCat(k)} style={[s.tab, k === openCat && s.tabOn]}>
+                    <Text style={[s.tabText, k === openCat && s.tabTextOn]}>{CATS[k].name.replace("حظيرة ", "").replace("منطقة ", "")} ({animals.filter((a) => a.animalType === k).length})</Text>
+                  </Pressable>
+                ))}
+              </View>
+              {list.length === 0 ? <><Text style={s.empty}>لا حيوانات هنا بعد.</Text><Pressable style={s.buyNow} onPress={() => { setOpenCat(null); router.push("/(tabs)/store"); }}><Text style={s.collectText}>الذهاب إلى المتجر</Text></Pressable></> : list.map((a) => {
                 const prod = pendingByAnimal.get(a.id);
                 const rem = Math.max(0, new Date(a.nextProductionAt).getTime() - now);
                 return (
@@ -282,10 +300,18 @@ const s = StyleSheet.create({
   field: { flex: 1, backgroundColor: "#6DB83F", overflow: "hidden" },
   errBar: { position: "absolute", top: 120, left: 100, right: 70, backgroundColor: "#FDE8E4", borderColor: "#E5352B", borderWidth: 1.5, borderRadius: 10, padding: 8, zIndex: 99999 },
   errBarText: { color: "#8E1F18", fontSize: 11, fontWeight: "800", textAlign: "right" },
-  bubble: { width: 34, height: 34, borderRadius: 17, backgroundColor: "#fff", borderWidth: 2, borderColor: "#F3B63F", alignItems: "center", justifyContent: "center" },
-  chip: { position: "absolute", width: 124, alignItems: "center", backgroundColor: "#8A5530", borderRadius: 9, paddingVertical: 2, borderWidth: 1.5, borderColor: "#5C3719" },
-  chipText: { color: "#FFF1D0", fontSize: 10.5, fontWeight: "900" },
-  chipSub: { color: "#FFD98A", fontSize: 9, fontWeight: "800" },
+  bubble: { width: 30, height: 30, borderRadius: 15, backgroundColor: "#fff", borderWidth: 2, borderColor: "#F3B63F", alignItems: "center", justifyContent: "center" },
+  chip: { flexDirection: "row", alignItems: "center", gap: 4, backgroundColor: "rgba(122,74,30,0.92)", borderRadius: 10, paddingHorizontal: 7, paddingVertical: 2, borderWidth: 1, borderColor: "#5C3719" },
+  chipText: { color: "#FFF1D0", fontSize: 9, fontWeight: "900" },
+  chipPlus: { width: 14, height: 14, borderRadius: 7, backgroundColor: "#46C13A", alignItems: "center", justifyContent: "center" },
+  chipPlusText: { color: "#fff", fontSize: 11, fontWeight: "900", lineHeight: 13 },
+  chipMore: { color: "#FFD98A", fontSize: 9, fontWeight: "900" },
+  tabs: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
+  tab: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 14, backgroundColor: CREAM, borderWidth: 2, borderColor: EDGE },
+  tabOn: { backgroundColor: "#8A5530", borderColor: "#5C3719" },
+  tabText: { fontSize: 11, fontWeight: "900", color: BROWN },
+  tabTextOn: { color: "#FFF1D0" },
+  buyNow: { alignSelf: "center", backgroundColor: "#46C13A", borderRadius: 12, borderWidth: 2, borderColor: "#2E8F25", paddingHorizontal: 18, paddingVertical: 8 },
   floatWrap: { position: "absolute", flexDirection: "row", alignItems: "center", gap: 3 },
   float: { fontSize: 22, fontWeight: "900", color: "#FFF", textShadowColor: "#1E5A12", textShadowRadius: 4, textShadowOffset: { width: 0, height: 1 } },
   topBar: { position: "absolute", top: 8, left: 8, right: 8, flexDirection: "row", alignItems: "center", gap: 6 },
