@@ -2284,6 +2284,11 @@ export async function approveDeposit(
         };
       }
 
+      if (request.currency !== "USDT") {
+        throw new Error("الإيداع مقبول بعملة USDT فقط");
+      }
+      const coinAmount = usdtToCoins(request.amount);
+
       const marked =
         await tx
           .update(
@@ -2336,7 +2341,7 @@ export async function approveDeposit(
                 ),
                 eq(
                   walletBalances.currency,
-                  request.currency,
+                  FARM_CURRENCY,
                 ),
               ),
             )
@@ -2351,7 +2356,7 @@ export async function approveDeposit(
           .set({
             amount: sql`
               ${walletBalances.amount}
-              + ${request.amount}
+              + ${coinAmount}
             `,
             updatedAt:
               new Date(),
@@ -2371,9 +2376,9 @@ export async function approveDeposit(
             userId:
               request.userId,
             currency:
-              request.currency,
+              FARM_CURRENCY,
             amount:
-              request.amount,
+              coinAmount,
           });
       }
 
@@ -2386,29 +2391,13 @@ export async function approveDeposit(
             request.userId,
           type: "deposit",
           amount:
-            request.amount,
+            coinAmount,
           currency:
-            request.currency,
+            FARM_CURRENCY,
           status:
             "completed",
           adminId,
         });
-
-      await creditReferralChain(
-        tx,
-        {
-          sourceUserId:
-            request.userId,
-          depositRequestId:
-            request.id,
-          depositAmount:
-            Number(
-              request.amount,
-            ),
-          currency:
-            request.currency,
-        },
-      );
 
       await tx
         .insert(auditLogs)
@@ -2810,7 +2799,8 @@ export async function rejectWithdrawal(
    FARM GAME
 ========================= */
 
-const FARM_CURRENCY = "USDT";
+const FARM_CURRENCY = "COIN"; // عملات المزرعة: داخل اللعبة فقط، غير قابلة للسحب
+export const COINS_PER_USDT = 100n; // سعر ثابت: 1 USDT = 100 عملة مزرعة
 const FARM_CYCLE_MS = 24 * 60 * 60 * 1000;
 
 // Multiply PostgreSQL numeric strings without converting money to binary floats.
@@ -2826,6 +2816,15 @@ function multiplyDecimalsTo8(value: string, rate: string): string {
   const whole = rounded / (10n ** 8n);
   const fraction = String(rounded % (10n ** 8n)).padStart(8, "0");
   return `${whole}.${fraction}`;
+}
+
+// Convert a USDT numeric string to farm coins with integer arithmetic (8 decimals).
+export function usdtToCoins(usdt: string): string {
+  const [whole, fraction = ""] = String(usdt).split(".");
+  if (!/^\d+$/.test(whole) || !/^\d*$/.test(fraction)) throw new Error("Invalid decimal value");
+  const scaled = BigInt(whole) * 10n ** 8n + BigInt((fraction + "00000000").slice(0, 8) || "0");
+  const coins = scaled * COINS_PER_USDT;
+  return `${coins / 10n ** 8n}.${String(coins % 10n ** 8n).padStart(8, "0")}`;
 }
 
 export async function getFarmCatalog() {
@@ -2864,7 +2863,7 @@ export async function buyFarmAnimal(userId: number, catalogId: number) {
     const item = (await tx.select().from(farmAnimalCatalog).where(and(eq(farmAnimalCatalog.id, catalogId), eq(farmAnimalCatalog.active, true))).limit(1))[0];
     if (!item) throw new Error("هذا الحيوان غير متاح للشراء");
     const debited = await tx.update(walletBalances).set({ amount: sql`${walletBalances.amount} - ${item.price}`, updatedAt: new Date() }).where(and(eq(walletBalances.userId, userId), eq(walletBalances.currency, FARM_CURRENCY), gte(walletBalances.amount, item.price))).returning({ id: walletBalances.id });
-    if (!debited.length) throw new Error("رصيد USDT غير كافٍ لشراء هذا الحيوان");
+    if (!debited.length) throw new Error("رصيد عملات المزرعة غير كافٍ لشراء هذا الحيوان");
     const now = new Date();
     const animal = (await tx.insert(farmAnimals).values({ userId, catalogId: item.id, animalKey: item.animalKey, animalType: item.animalType, displayName: item.displayName, productType: item.productType, productName: item.productName, purchasePrice: item.price, dailyRate: item.dailyRate, purchasedAt: now, nextProductionAt: new Date(now.getTime() + FARM_CYCLE_MS) }).returning())[0];
     await tx.insert(transactions).values({ transactionId: `FARM-BUY-${randomUUID()}`, userId, type: "farm_purchase", amount: item.price, currency: FARM_CURRENCY, status: "completed" });
@@ -2884,7 +2883,7 @@ export async function collectFarmProduction(userId: number, productionId: number
     const animal = (await tx.select().from(farmAnimals).where(and(eq(farmAnimals.id, production.animalId), eq(farmAnimals.userId, userId))).limit(1))[0];
     if (!animal) throw new Error("الحيوان المرتبط بهذا المنتج غير موجود");
     await tx.update(farmAnimals).set({ nextProductionAt: new Date(now.getTime() + FARM_CYCLE_MS) }).where(eq(farmAnimals.id, animal.id));
-    // Serialize first-wallet-row creation for this user if they do not yet have a USDT balance row.
+    // Serialize first-wallet-row creation for this user if they do not yet have a coin balance row.
     await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for("update");
     const balance = (await tx.select().from(walletBalances).where(and(eq(walletBalances.userId, userId), eq(walletBalances.currency, FARM_CURRENCY))).limit(1))[0];
     if (balance) {
