@@ -1,6 +1,7 @@
 /* أصول المزرعة: صور PNG شفافة مقصوصة من لوحة الأصول (assets/farm). */
 import React from "react";
 import { Image } from "react-native";
+import WORLD from "@/constants/farm-world.json";
 
 const SPRITES = {
   house: require("../assets/farm/house.png"), barn: require("../assets/farm/barn.png"), windmill: require("../assets/farm/windmill.png"),
@@ -74,3 +75,9 @@ const ANIMAL_SPRITE: Record<string, SpriteName> = { chicken: "chicken", sheep: "
 const PRODUCT_SPRITE: Record<string, SpriteName> = { egg: "egg", sheep_milk: "milk", goat_milk: "milk", cow_milk: "milk", honey: "honey", pig_product: "ham" };
 export function AnimalArt({ type, size = 56 }: { type: string; size?: number }) { return <Sprite name={ANIMAL_SPRITE[type] ?? "chicken"} size={size} />; }
 export function ProductArt({ type, size = 28 }: { type: string; size?: number }) { return <Sprite name={PRODUCT_SPRITE[type] ?? "egg"} size={size} />; }
+
+/** عنصر داخل عالم المزرعة: (x,y) نقطة منتصف القاعدة، w العرض، وكل القيم بإحداثيات العالم × scale. */
+export function WorldSprite({ name, x, y, w, scale, opacity = 1, z }: { name: SpriteName; x: number; y: number; w: number; scale: number; opacity?: number; z?: number }) {
+  const ratio = (WORLD.aspect as Record<string, number>)[name] ?? 1;
+  return <Image source={SPRITES[name]} resizeMode="contain" style={{ position: "absolute", left: (x - w / 2) * scale, top: (y - w * ratio) * scale, width: w * scale, height: w * ratio * scale, opacity, zIndex: z ?? Math.round(y) }} />;
+}
