@@ -4,16 +4,22 @@ import { GLView } from 'expo-gl';
 import * as THREE from 'three';
 
 function makeScene(gl: any, interiorBarn?: string | null) {
-  const canvas = { width: gl.drawingBufferWidth, height: gl.drawingBufferHeight, clientWidth: gl.drawingBufferWidth, clientHeight: gl.drawingBufferHeight, style: {}, addEventListener: () => {}, removeEventListener: () => {} };
-  const renderer = new THREE.WebGLRenderer({ canvas: canvas as unknown as HTMLCanvasElement, context: gl as unknown as WebGLRenderingContext, antialias: true });
-  renderer.setSize(gl.drawingBufferWidth, gl.drawingBufferHeight, false);
+  const isBrowserCanvas = typeof gl?.getContext === 'function' && typeof gl?.drawingBufferWidth !== 'number';
+  const width = Math.max(1, isBrowserCanvas ? (gl.clientWidth || 800) : gl.drawingBufferWidth);
+  const height = Math.max(1, isBrowserCanvas ? (gl.clientHeight || 420) : gl.drawingBufferHeight);
+  const canvas = isBrowserCanvas ? gl : { width, height, clientWidth: width, clientHeight: height, style: {}, addEventListener: () => {}, removeEventListener: () => {} };
+  const renderer = isBrowserCanvas
+    ? new THREE.WebGLRenderer({ canvas: gl as HTMLCanvasElement, antialias: true, alpha: false })
+    : new THREE.WebGLRenderer({ canvas: canvas as unknown as HTMLCanvasElement, context: gl as unknown as WebGLRenderingContext, antialias: true });
+  if (isBrowserCanvas) renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setSize(width, height, false);
   renderer.setClearColor(0x9bd66b, 1);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x9bd66b);
   scene.fog = new THREE.Fog(0x9bd66b, 18, 38);
-  const camera = new THREE.PerspectiveCamera(38, gl.drawingBufferWidth / gl.drawingBufferHeight, 0.1, 100);
+  const camera = new THREE.PerspectiveCamera(38, width / height, 0.1, 100);
   let orbitTheta = Math.atan2(13, 18);
   let orbitPhi = Math.acos(15 / Math.sqrt(13*13 + 15*15 + 18*18));
   let orbitRadius = Math.sqrt(13*13 + 15*15 + 18*18);
@@ -77,7 +83,7 @@ function makeScene(gl: any, interiorBarn?: string | null) {
     const hitTest = (_x:number,_y:number,_w:number,_h:number) => undefined;
     const orbit = (dx:number,dy:number) => { orbitTheta -= dx*0.008; orbitPhi += dy*0.006; updateCamera(); };
     const zoom = (factor:number) => { orbitRadius *= factor; updateCamera(); };
-    const animate=(t:number)=>{ animated.forEach(({object,baseY},i)=>{ object.position.y = baseY + Math.sin(t*0.002+i)*0.035; }); drifting.forEach(({object,x,y,z,radius,speed,phase})=>{ object.position.set(x+Math.sin(t*speed+phase)*radius,y+Math.sin(t*speed*1.7+phase)*radius*0.45,z+Math.cos(t*speed+phase)*radius); }); animatedParts.forEach(({object,baseX,baseZ,amount,speed,phase})=>{ const swing=Math.sin(t*speed+phase)*amount; object.rotation.x=baseX+swing; object.rotation.z=baseZ+swing*0.45; }); renderer.render(scene,camera); gl.endFrameEXP?.(); };
+    const animate=(t:number)=>{ animated.forEach(({object,baseY},i)=>{ object.position.y = baseY + Math.sin(t*0.002+i)*0.035; }); drifting.forEach(({object,x,y,z,radius,speed,phase})=>{ object.position.set(x+Math.sin(t*speed+phase)*radius,y+Math.sin(t*speed*1.7+phase)*radius*0.45,z+Math.cos(t*speed+phase)*radius); }); animatedParts.forEach(({object,baseX,baseZ,amount,speed,phase})=>{ const swing=Math.sin(t*speed+phase)*amount; object.rotation.x=baseX+swing; object.rotation.z=baseZ+swing*0.45; }); renderer.render(scene,camera); if (!isBrowserCanvas) gl.endFrameEXP?.(); };
     let frame=0; const loop=(t:number)=>{ frame=requestAnimationFrame(loop); animate(t); }; frame=requestAnimationFrame(loop);
     return { hitTest, orbit, zoom, dispose:()=>{ cancelAnimationFrame(frame); renderer.dispose(); scene.traverse(o=>{ if(o instanceof THREE.Mesh){o.geometry.dispose(); const m=o.material; if(Array.isArray(m))m.forEach(v=>v.dispose()); else m.dispose();}}); } };
   }
@@ -142,9 +148,11 @@ function makeScene(gl: any, interiorBarn?: string | null) {
   };
   const orbit = (dx:number,dy:number) => { orbitTheta -= dx*0.008; orbitPhi += dy*0.006; updateCamera(); };
   const zoom = (factor:number) => { orbitRadius *= factor; updateCamera(); };
-  const animate=(t:number)=>{ scene.rotation.y=Math.sin(t*0.00012)*0.025; animated.forEach(({object,baseY},i)=>{ object.position.y = baseY + Math.sin(t*0.002+i)*0.035; }); drifting.forEach(({object,x,y,z,radius,speed,phase})=>{ object.position.set(x+Math.sin(t*speed+phase)*radius,y+Math.sin(t*speed*1.7+phase)*radius*0.45,z+Math.cos(t*speed+phase)*radius); }); animatedParts.forEach(({object,baseX,baseZ,amount,speed,phase})=>{ const swing=Math.sin(t*speed+phase)*amount; object.rotation.x=baseX+swing; object.rotation.z=baseZ+swing*0.45; }); renderer.render(scene,camera); gl.endFrameEXP?.(); };
+  const animate=(t:number)=>{ scene.rotation.y=Math.sin(t*0.00012)*0.025; animated.forEach(({object,baseY},i)=>{ object.position.y = baseY + Math.sin(t*0.002+i)*0.035; }); drifting.forEach(({object,x,y,z,radius,speed,phase})=>{ object.position.set(x+Math.sin(t*speed+phase)*radius,y+Math.sin(t*speed*1.7+phase)*radius*0.45,z+Math.cos(t*speed+phase)*radius); }); animatedParts.forEach(({object,baseX,baseZ,amount,speed,phase})=>{ const swing=Math.sin(t*speed+phase)*amount; object.rotation.x=baseX+swing; object.rotation.z=baseZ+swing*0.45; }); renderer.render(scene,camera); if (!isBrowserCanvas) gl.endFrameEXP?.(); };
   let frame=0; const loop=(t:number)=>{ frame=requestAnimationFrame(loop); animate(t); }; frame=requestAnimationFrame(loop);
-  return { hitTest, orbit, zoom, dispose:()=>{ cancelAnimationFrame(frame); renderer.dispose(); scene.traverse(o=>{ if(o instanceof THREE.Mesh){o.geometry.dispose(); const m=o.material; if(Array.isArray(m))m.forEach(v=>v.dispose()); else m.dispose();}}); } };
+  const resize = () => { if (!isBrowserCanvas) return; const w=Math.max(1,gl.clientWidth||width), h=Math.max(1,gl.clientHeight||height); renderer.setSize(w,h,false); camera.aspect=w/h; camera.updateProjectionMatrix(); };
+  if (isBrowserCanvas) window.addEventListener('resize', resize);
+  return { hitTest, orbit, zoom, dispose:()=>{ if (isBrowserCanvas) window.removeEventListener('resize', resize); cancelAnimationFrame(frame); renderer.dispose(); scene.traverse(o=>{ if(o instanceof THREE.Mesh){o.geometry.dispose(); const m=o.material; if(Array.isArray(m))m.forEach(v=>v.dispose()); else m.dispose();}}); } };
 }
 
 
@@ -153,9 +161,20 @@ export function Farm3DScene({ onSelectBarn }: { onSelectBarn?: (key: string) => 
   const [interiorBarn, setInteriorBarn] = React.useState<string | null>(null);
   const barnLabels: Record<string,string> = { chicken:'حظيرة الدجاج', sheep:'حظيرة الأغنام', goat:'حظيرة الماعز', bee:'منطقة النحل', cow:'حظيرة الأبقار', pig:'حظيرة الخنازير' };
   const cleanup = useRef<null | { hitTest:(x:number,y:number,w:number,h:number)=>string|undefined; orbit:(dx:number,dy:number)=>void; zoom:(factor:number)=>void; dispose:()=>void }>(null);
+  const webHost = useRef<any>(null);
   const size = useRef({width:1,height:280});
   const touch = useRef({x:0,y:0,lastX:0,lastY:0,moved:false});
   useEffect(()=>()=>cleanup.current?.dispose(),[]);
+  useEffect(() => {
+    if (Platform.OS !== 'web' || !webHost.current) return;
+    const canvas = document.createElement('canvas');
+    canvas.setAttribute('aria-label', 'مزرعة ثلاثية الأبعاد تفاعلية');
+    Object.assign(canvas.style, { position: 'absolute', inset: '0', width: '100%', height: '100%', display: 'block', touchAction: 'none', pointerEvents: 'none', zIndex: '0' });
+    webHost.current.appendChild(canvas);
+    cleanup.current?.dispose();
+    cleanup.current = makeScene(canvas, interiorBarn);
+    return () => { cleanup.current?.dispose(); cleanup.current = null; canvas.remove(); };
+  }, [interiorBarn]);
   const responder = useMemo(()=>PanResponder.create({
     onStartShouldSetPanResponder:()=>true,
     onMoveShouldSetPanResponder:()=>true,
@@ -164,12 +183,11 @@ export function Farm3DScene({ onSelectBarn }: { onSelectBarn?: (key: string) => 
     onPanResponderRelease:(evt)=>{ if(!touch.current.moved){ const {width,height}=size.current; const key=cleanup.current?.hitTest(touch.current.x,touch.current.y,width,height); if(key) { onSelectBarn?.(key); setInteriorBarn(key); } } },
     onPanResponderTerminate:()=>{},
   }),[onSelectBarn]);
-  if (Platform.OS === 'web') return <View style={styles.fallback}><Text style={styles.fallbackTitle}>🌳 مزرعتك الخضراء</Text><Text style={styles.fallbackArt}>🏡　🌲　🌾　🐄</Text><Text style={styles.fallbackArt}>🐔　🌻　🐑　🐝</Text><Text style={styles.fallbackArt}>🪵　🐖　🌿　💧</Text><Text style={styles.fallbackNote}>المشهد التفاعلي ثلاثي الأبعاد متاح على تطبيق Android</Text></View>;
-  return <View style={styles.scene} onLayout={(e)=>{size.current={width:e.nativeEvent.layout.width,height:e.nativeEvent.layout.height};}} {...responder.panHandlers}>
-    <GLView key={interiorBarn || 'outdoor-farm'} pointerEvents="none" style={StyleSheet.absoluteFill} onContextCreate={(gl:any)=>{cleanup.current?.dispose(); cleanup.current=makeScene(gl,interiorBarn);}}/>
+  return <View ref={Platform.OS === 'web' ? webHost : undefined} style={styles.scene} onLayout={(e)=>{size.current={width:e.nativeEvent.layout.width,height:e.nativeEvent.layout.height};}} {...responder.panHandlers}>
+    {Platform.OS !== 'web' ? <GLView key={interiorBarn || 'outdoor-farm'} pointerEvents="none" style={StyleSheet.absoluteFill} onContextCreate={(gl:any)=>{cleanup.current?.dispose(); cleanup.current=makeScene(gl,interiorBarn);}}/> : null}
     <View pointerEvents="none" style={styles.overlay}><Text style={styles.overlayText}>{interiorBarn ? `المشهد الداخلي: ${barnLabels[interiorBarn] || 'الحظيرة'} · اسحب لتدوير المشهد` : 'اسحب لتدوير المزرعة · اضغط على الحظيرة لفتحها'}</Text></View>
     {interiorBarn ? <Pressable onPress={()=>setInteriorBarn(null)} style={styles.backButton}><Text style={styles.backButtonText}>↩ العودة إلى المزرعة</Text></Pressable> : null}
     <View style={styles.zoomControls}><Text onPress={()=>{cleanup.current?.zoom(0.86);}} style={styles.zoomButton}>＋</Text><Text onPress={()=>{cleanup.current?.zoom(1.16);}} style={styles.zoomButton}>－</Text></View>
   </View>;
 }
-const styles=StyleSheet.create({scene:{height:300,borderRadius:22,overflow:'hidden',backgroundColor:'#9bd66b'},zoomControls:{position:'absolute',right:9,top:9,gap:7},backButton:{position:'absolute',left:9,top:9,backgroundColor:'rgba(255,250,225,.95)',paddingHorizontal:12,paddingVertical:10,borderRadius:12},backButtonText:{color:'#31572d',fontWeight:'900',fontSize:12},zoomButton:{overflow:'hidden',textAlign:'center',textAlignVertical:'center',width:36,height:36,borderRadius:12,backgroundColor:'rgba(255,250,225,.92)',color:'#31572d',fontSize:24,fontWeight:'900'},overlay:{position:'absolute',bottom:7,left:0,right:0,alignItems:'center',gap:5},overlayText:{backgroundColor:'rgba(255,250,225,.86)',color:'#31572d',fontWeight:'900',fontSize:12,paddingHorizontal:12,paddingVertical:5,borderRadius:12},fallback:{height:280,borderRadius:22,backgroundColor:'#9bd66b',alignItems:'center',justifyContent:'center',gap:10,overflow:'hidden'},fallbackTitle:{fontSize:21,fontWeight:'900',color:'#31572d'},fallbackArt:{fontSize:27},fallbackNote:{fontSize:11,color:'#31572d',fontWeight:'700'}});
+const styles=StyleSheet.create({scene:{height:300,borderRadius:22,overflow:'hidden',backgroundColor:'#9bd66b',position:'relative'},zoomControls:{position:'absolute',zIndex:3,right:9,top:9,gap:7},backButton:{position:'absolute',zIndex:3,left:9,top:9,backgroundColor:'rgba(255,250,225,.95)',paddingHorizontal:12,paddingVertical:10,borderRadius:12},backButtonText:{color:'#31572d',fontWeight:'900',fontSize:12},zoomButton:{overflow:'hidden',textAlign:'center',textAlignVertical:'center',width:36,height:36,borderRadius:12,backgroundColor:'rgba(255,250,225,.92)',color:'#31572d',fontSize:24,fontWeight:'900'},overlay:{position:'absolute',zIndex:2,bottom:7,left:0,right:0,alignItems:'center',gap:5},overlayText:{backgroundColor:'rgba(255,250,225,.86)',color:'#31572d',fontWeight:'900',fontSize:12,paddingHorizontal:12,paddingVertical:5,borderRadius:12},});
