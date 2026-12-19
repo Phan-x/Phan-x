@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Animated, Easing, Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
-import Svg, { Defs, Ellipse, LinearGradient, Path, Polygon, Polyline, Rect, Stop } from "react-native-svg";
+import { Animated, Easing, Image, Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useRouter } from "expo-router";
 import { ScreenContainer } from "@/components/screen-container";
 import { trpc } from "@/lib/trpc";
@@ -15,53 +14,24 @@ const fmt = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 2 
 const WW = WORLD.W, WH = WORLD.H;
 const pts = (a: number[][]) => a.map((p) => p.join(",")).join(" ");
 
-/* ---------- الأرض: عشب وبحر وسياج وطرق ---------- */
-function Fence({ poly }: { poly: number[][] }) {
-  const posts: number[][] = [];
-  for (let i = 0; i < poly.length; i++) {
-    const a = poly[i], b = poly[(i + 1) % poly.length];
-    const n = Math.max(2, Math.round(Math.hypot(b[0] - a[0], b[1] - a[1]) / 38));
-    for (let k = 0; k < n; k++) posts.push([a[0] + ((b[0] - a[0]) * k) / n, a[1] + ((b[1] - a[1]) * k) / n]);
-  }
-  const up = (p: number[][], dy: number) => p.map(([x, y]) => [x, y - dy]);
-  return (<>
-    <Polygon points={pts(up(poly, 7))} fill="none" stroke="#FFFFFF" strokeWidth={5} strokeLinejoin="round" />
-    <Polygon points={pts(up(poly, 17))} fill="none" stroke="#F1F1EA" strokeWidth={4} strokeLinejoin="round" />
-    {posts.map(([x, y], i) => <Rect key={i} x={x - 4} y={y - 26} width={8} height={26} rx={2} fill="#FFFFFF" stroke="#B9B9AE" strokeWidth={1.4} />)}
-  </>);
+/* خلفية المشهد: لوحة المزرعة نفسها (بلا واجهة ولا حيوانات) + هامش ضبابي أعلى وأسفل ليملأ الشاشة الطولية */
+const BG = require("../../assets/farm/world_bg.jpg");
+const PAD = 260;                 // ارتفاع الهامش الضبابي (إحداثيات العالم) أعلى وأسفل اللوحة
+const WP = WH + PAD * 2;
+
+/** نحل يطير حول الخلية عند شراء خلية نحل. */
+function FlyingBee({ cx, cy, sc, seed }: { cx: number; cy: number; sc: number; seed: number }) {
+  const a = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    const l = Animated.loop(Animated.timing(a, { toValue: 1, duration: 3200 + seed * 450, easing: Easing.linear, useNativeDriver: true }));
+    l.start(); return () => l.stop();
+  }, [a, seed]);
+  const r = (26 + seed * 7) * sc;
+  const pts = Array.from({ length: 9 }, (_, i) => i / 8);
+  const tx = a.interpolate({ inputRange: pts, outputRange: pts.map((q) => Math.cos(q * Math.PI * 2 + seed) * r) });
+  const ty = a.interpolate({ inputRange: pts, outputRange: pts.map((q) => Math.sin(q * Math.PI * 4 + seed) * r * 0.55) });
+  return <Animated.Text pointerEvents="none" style={{ position: "absolute", left: cx * sc - 8, top: cy * sc - 8, fontSize: Math.max(12, 30 * sc), zIndex: 9500, transform: [{ translateX: tx }, { translateY: ty }] }}>🐝</Animated.Text>;
 }
-const Ground = React.memo(function Ground({ s, oy, h }: { s: number; oy: number; h: number }) {
-  const dots = useMemo(() => Array.from({ length: 70 }, (_, i) => [(i * 997) % WW, (i * 613) % WH, 40 + ((i * 37) % 70), i % 2]), []);
-  return (
-    <Svg width={WW * s} height={h} viewBox={`0 ${-oy / s} ${WW} ${h / s}`} style={{ position: "absolute", left: 0, top: -oy }}>
-      <Defs>
-        <LinearGradient id="gr" x1="0" y1="0" x2="1" y2="1"><Stop offset="0" stopColor="#82CC4B" /><Stop offset="1" stopColor="#68B63C" /></LinearGradient>
-        <LinearGradient id="wt" x1="0" y1="0" x2="0" y2="1"><Stop offset="0" stopColor="#38B6E8" /><Stop offset="1" stopColor="#1B7FD0" /></LinearGradient>
-      </Defs>
-      <Rect x={0} y={-oy / s - 20} width={WW} height={h / s + 40} fill="url(#gr)" />
-      {dots.map(([x, y, r, k], i) => <Ellipse key={i} cx={x} cy={y} rx={r} ry={r * 0.45} fill={k ? "#8FD65A" : "#5FAA35"} opacity={0.35} />)}
-      {/* الشاطئ والبحر: يمين */}
-      <Path d="M1672,-1500 L1672,2500 L1520,2500 L1520,941 C1450,830 1470,720 1535,640 C1470,560 1480,440 1520,360 C1470,260 1555,130 1480,0 L1480,-1500Z" fill="#F0D98E" />
-      <Path d="M1672,-1500 L1672,2500 L1565,2500 L1565,941 C1505,830 1515,720 1580,640 C1525,560 1535,440 1575,360 C1530,260 1600,130 1540,0 L1540,-1500Z" fill="url(#wt)" />
-      {/* البحر: أسفل اليسار */}
-      <Path d="M0,2500 L0,630 C90,690 170,760 280,805 C350,860 410,905 470,941 L720,1100 L720,2500Z" fill="#F0D98E" />
-      <Path d="M0,2500 L0,690 C80,745 150,805 250,845 C310,890 360,920 405,941 L640,1100 L640,2500Z" fill="url(#wt)" />
-      {/* حجارة الطرق */}
-      {WORLD.paths.map((d, i) => <Path key={i} d={d} stroke="#EADFB8" strokeWidth={24} strokeDasharray="1 34" strokeLinecap="round" fill="none" opacity={0.9} />)}
-      {/* حوض ماء */}
-      <Polygon points={pts(WORLD.trough)} fill="#7C5A32" /><Polygon points={pts(WORLD.trough.map(([x, y]) => [x, y - 4]))} fill="#4DB7EC" stroke="#8A6A3A" strokeWidth={3} />
-      {/* المرعى */}
-      <Polygon points={pts(WORLD.pasture)} fill="#9BDC62" opacity={0.85} />
-      <Fence poly={WORLD.pasture} />
-      {/* حظيرة الخنازير (طين) */}
-      <Polygon points={pts(WORLD.pen)} fill="#A9783F" /><Ellipse cx={810} cy={738} rx={90} ry={34} fill="#8A5D2E" opacity={0.7} />
-      <Fence poly={WORLD.pen} />
-      {/* المرسى */}
-      <Polygon points={pts(WORLD.dock)} fill="#B87D45" stroke="#6B4423" strokeWidth={3} />
-      <Polyline points="1415,330 1575,263" stroke="#6B4423" strokeWidth={3} /><Polyline points="1430,342 1590,274" stroke="#6B4423" strokeWidth={3} />
-    </Svg>
-  );
-});
 
 /* ---------- حركة ---------- */
 function Wander({ seed, children }: { seed: number; children: React.ReactNode }) {
@@ -118,11 +88,11 @@ export default function FarmScreen() {
     onError: (e) => setToast(`تعذر الجمع: ${e.message}`),
   });
 
-  // مقياس العالم: صغير بما يكفي ليظهر جزء كبير من المزرعة على الهاتف، والباقي بالتمرير الأفقي
-  const sc = Math.min(box.h / WH, Math.max(0.3, box.w / 820));
+  // مقياس العالم: اللوحة بهامشها تملأ ارتفاع الشاشة، والعرض الزائد بالتمرير الأفقي
+  const sc = Math.max(box.h / WP, box.w / WW);
   const worldW = WW * sc;
   const worldH = WH * sc;
-  const oy = Math.max(0, box.h - worldH - 92);   // مساحة عشب للشريط العلوي، والأزرار السفلية فوق الأرض
+  const oy = (box.h - WP * sc) / 2 + PAD * sc;   // موضع اللوحة الأصلية داخل الشاشة
   const chipScale = Math.min(1, Math.max(0.85, sc * 2));
   const animals: any[] = state.data?.animals ?? [];
   const productions: any[] = state.data?.productions ?? [];
@@ -143,24 +113,23 @@ export default function FarmScreen() {
   // عناصر العالم مرتبة بالعمق
   const items = useMemo(() => {
     const out: React.ReactNode[] = [];
-    WORLD.scenery.forEach((it, i) => out.push(<WorldSprite key={`s${i}`} name={it.n as SpriteName} x={it.x} y={it.y} w={it.w} scale={sc} />));
     CAT_KEYS.forEach((key) => {
       const c = CATS[key];
       const list = animals.filter((a) => a.animalType === key);
-      if (list.length === 0 && key === "bee") out.push(<WorldSprite key="bee0" name="beehive" x={c.slots[0][0]} y={c.slots[0][1]} w={c.w} scale={sc} opacity={0.55} />);
       list.slice(0, 4).forEach((a, i) => {
         const [x, y] = c.slots[i];
         const prod = pendingByAnimal.get(a.id);
         const w = c.w * sc, h = w * ((WORLD.aspect as any)[c.sprite] ?? 1);
         const bubble = prod ? <View style={{ position: "absolute", left: w / 2 - 15, top: -30 }}><Bob><Pressable onPress={() => doCollect(x, y - h * 0.9 / sc, prod.id)} hitSlop={10} style={s.bubble}><ProductArt type={prod.productType} size={24} /></Pressable></Bob></View> : null;
+        if (key === "bee") {
+          out.push(<FlyingBee key={`a${a.id}`} cx={x} cy={y - 40} sc={sc} seed={i + 1} />);
+          if (prod) out.push(<View key={`b${a.id}`} style={{ position: "absolute", left: x * sc - 15, top: (y - 120) * sc, zIndex: 9600 }}><Bob><Pressable onPress={() => doCollect(x, y - 120, prod.id)} hitSlop={10} style={s.bubble}><ProductArt type={prod.productType} size={24} /></Pressable></Bob></View>);
+          return;
+        }
+        const bubble = prod ? <View style={{ position: "absolute", left: w / 2 - 15, top: -30 }}><Bob><Pressable onPress={() => doCollect(x, y - h * 0.9 / sc, prod.id)} hitSlop={10} style={s.bubble}><ProductArt type={prod.productType} size={24} /></Pressable></Bob></View> : null;
         out.push(
           <View key={`a${a.id}`} style={{ position: "absolute", left: x * sc - w / 2, top: y * sc - h, width: w, height: h, zIndex: Math.round(y) }}>
-            {key === "bee" ? (
-              <Pressable onPress={() => setOpenCat(key)} style={{ flex: 1 }}><AnimalArt type={key} size={w} /></Pressable>
-            ) : (
-              <WalkingAnimal type={key} w={w} h={h} sc={sc} home={[x, y]} area={key === "pig" ? WORLD.pen : WORLD.pasture} seed={a.id + i} onPress={() => setOpenCat(key)}>{bubble}</WalkingAnimal>
-            )}
-            {key === "bee" ? bubble : null}
+            <WalkingAnimal type={key} w={w} h={h} sc={sc} home={[x, y]} area={key === "pig" ? WORLD.pen : WORLD.pasture} seed={a.id + i} onPress={() => setOpenCat(key)}>{bubble}</WalkingAnimal>
           </View>,
         );
       });
@@ -182,10 +151,10 @@ export default function FarmScreen() {
       <View style={s.field} onLayout={(e) => { const { width, height } = e.nativeEvent.layout; setBox({ w: width, h: height }); }}>
         <ScrollView ref={scroller} horizontal showsHorizontalScrollIndicator={false} bounces={false}
           contentContainerStyle={{ width: worldW, height: box.h }}
-          onContentSizeChange={() => { if (!didCenter.current && worldW > box.w) { didCenter.current = true; scroller.current?.scrollTo({ x: Math.max(0, Math.min(worldW - box.w, 560 * sc - box.w / 2)), animated: false }); } }}>
+          onContentSizeChange={() => { if (!didCenter.current && worldW > box.w) { didCenter.current = true; scroller.current?.scrollTo({ x: Math.max(0, Math.min(worldW - box.w, 540 * sc - box.w / 2)), animated: false }); } }}>
           <View style={{ width: worldW, height: box.h }}>
             <View style={{ position: "absolute", left: 0, top: oy, width: worldW, height: worldH }}>
-            <Ground s={sc} oy={oy} h={box.h} />
+            <Image source={BG} resizeMode="stretch" style={{ position: "absolute", left: 0, top: -PAD * sc, width: worldW, height: WP * sc }} />
             {items}
             {floats.map((f) => <FloatText key={f.id} text={f.text} x={f.x} y={f.y} onDone={() => setFloats((l) => l.filter((q) => q.id !== f.id))} />)}
             </View>
