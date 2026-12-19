@@ -5,6 +5,7 @@ import { useRouter } from "expo-router";
 import { ScreenContainer } from "@/components/screen-container";
 import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/hooks/use-auth";
+import { WalkingAnimal } from "@/components/walking-animal";
 import { AnimalArt, AvatarFlower, BarnIcon, BasketIcon, CoinIcon, GearIcon, GiftIcon, MailIcon, ProductArt, ShopIcon, StarIcon, WORLD, WorldSprite, type SpriteName } from "@/components/farm-art";
 
 type Cat = "chicken" | "sheep" | "goat" | "cow" | "pig" | "bee";
@@ -151,12 +152,15 @@ export default function FarmScreen() {
         const [x, y] = c.slots[i];
         const prod = pendingByAnimal.get(a.id);
         const w = c.w * sc, h = w * ((WORLD.aspect as any)[c.sprite] ?? 1);
+        const bubble = prod ? <View style={{ position: "absolute", left: w / 2 - 15, top: -30 }}><Bob><Pressable onPress={() => doCollect(x, y - h * 0.9 / sc, prod.id)} hitSlop={10} style={s.bubble}><ProductArt type={prod.productType} size={24} /></Pressable></Bob></View> : null;
         out.push(
           <View key={`a${a.id}`} style={{ position: "absolute", left: x * sc - w / 2, top: y * sc - h, width: w, height: h, zIndex: Math.round(y) }}>
-            <Pressable onPress={() => setOpenCat(key)} style={{ flex: 1 }}>
-              <Wander seed={a.id + i}><AnimalArt type={key} size={w} /></Wander>
-            </Pressable>
-            {prod ? <View style={{ position: "absolute", left: w / 2 - 15, top: -30 }}><Bob><Pressable onPress={() => doCollect(x, y - h * 0.9 / sc, prod.id)} hitSlop={10} style={s.bubble}><ProductArt type={prod.productType} size={24} /></Pressable></Bob></View> : null}
+            {key === "bee" ? (
+              <Pressable onPress={() => setOpenCat(key)} style={{ flex: 1 }}><AnimalArt type={key} size={w} /></Pressable>
+            ) : (
+              <WalkingAnimal type={key} w={w} h={h} sc={sc} home={[x, y]} area={key === "pig" ? WORLD.pen : WORLD.pasture} seed={a.id + i} onPress={() => setOpenCat(key)}>{bubble}</WalkingAnimal>
+            )}
+            {key === "bee" ? bubble : null}
           </View>,
         );
       });
