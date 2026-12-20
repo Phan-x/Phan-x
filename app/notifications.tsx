@@ -2,6 +2,7 @@ import React, { useMemo } from "react";
 import {
   ActivityIndicator,
   Image,
+  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -247,28 +248,76 @@ export default function NotificationsScreen() {
     else router.replace("/(tabs)" as never);
   };
 
-  const width = Math.min(dims.width || 360, W);
-  const sc = width / W; // مقياس الشاشة
-  const side = 12;
-  const cs = (width - side * 2) / CARD.vis; // مقياس البطاقة
+  /* ---------- مقاييس العرض (عمودي / أفقي) ---------- */
+  const winW = dims.width || 360;
+  const winH = dims.height || 640;
+  const isLandscape = winW > winH;
+  const stageW = Math.min(winW, W); // عرض المسرح (الخلفية)
+  const scW = stageW / W; // مقياس العرض الكامل (هو المقياس القديم تماماً في الوضع العمودي)
+  // في الوضع الأفقي يُحدَّد المقياس بالارتفاع كي لا تأكل اللوحة والبطاقات الشاشة: لوحة ≈ 38% من الارتفاع
+  const sc = isLandscape ? Math.min(scW, winH / 980) : scW;
+  const colW = W * sc; // عرض عمود المحتوى (اللوحة + البطاقات) ويتوسّط الشاشة
+  const colLeft = (stageW - colW) / 2;
+  const side = isLandscape ? 10 : 12;
+  const cs = (colW - side * 2) / CARD.vis; // مقياس البطاقة
   const headerBottom = HEADER.h * sc;
+  const compact = isLandscape;
+
+  // الخلفية تبقى بنسبتها الأصلية على كامل العرض (لا تشويه للحظيرة والطاحونة)
+  const bgTopH = BG_TOP_H * scW;
+  const bgBotH = BG_BOTTOM_H * scW;
+
+  // أعلى القائمة المرئي (تحت اللوحة): البطاقات تُقصّ هنا تماماً كما كان
+  const listTop = Math.round(headerBottom - 6 * sc);
+  // على الويب/أندرويد تمتد منطقة التمرير على كامل الشاشة (فيُمكن السحب من أي مكان، حتى فوق اللوحة)
+  // ويُغطّي «قناع» بصري نسخة الخلفية فوق listTop. على iOS نبقي التخطيط القديم ليظهر مؤشر السحب للتحديث.
+  const fullBleed = Platform.OS !== "ios";
+  const scrollTop = fullBleed ? 0 : listTop;
 
   const badgeText = useMemo(() => (unreadCount > 99 ? "99+" : String(unreadCount)), [unreadCount]);
   const badgeBox = 82 * sc;
 
+  const backSize = compact ? 34 : 42;
+  const insetL = Math.max(insets.left || 0, 0);
+
+  const webScrollStyle: any =
+    Platform.OS === "web"
+      ? { touchAction: "pan-y", overscrollBehaviorY: "contain", WebkitOverflowScrolling: "touch", overflowY: "auto", overflowX: "hidden" }
+      : null;
+
+  /** الخلفية: مزرعة كرتونية (سماء + عشب + سياج) — تُرسم مرتين: خلف القائمة، وكقناع فوق منطقة اللوحة */
+  const backdrop = (
+    <>
+      <Image pointerEvents="none" source={A.bgMid} style={{ position: "absolute", left: 0, top: 0, width: stageW, height: winH }} resizeMode="stretch" />
+      <Image pointerEvents="none" source={A.bgTop} style={{ position: "absolute", left: 0, top: 0, width: stageW, height: bgTopH }} resizeMode="stretch" />
+      <Image pointerEvents="none" source={A.bgBottom} style={{ position: "absolute", left: 0, top: winH - bgBotH, width: stageW, height: bgBotH }} resizeMode="stretch" />
+    </>
+  );
+
   return (
     <View style={{ flex: 1, backgroundColor: "#6E9B12", alignItems: "center" }}>
-      <View style={{ flex: 1, width, overflow: "hidden" }}>
-        {/* الخلفية: مزرعة كرتونية (سماء + عشب + سياج) */}
-        <Image source={A.bgMid} style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0 }} resizeMode="stretch" />
-        <Image source={A.bgTop} style={{ position: "absolute", left: 0, top: 0, width, height: BG_TOP_H * sc }} resizeMode="stretch" />
-        <Image source={A.bgBottom} style={{ position: "absolute", left: 0, bottom: 0, width, height: BG_BOTTOM_H * sc }} resizeMode="stretch" />
+      <View style={{ width: stageW, height: winH, overflow: "hidden" }}>
+        {backdrop}
 
-        {/* القائمة (تتحرك تحت اللوحة الثابتة) */}
+        {/* القائمة: تتحرك تحت اللوحة الثابتة، وتملك ارتفاعاً صريحاً ليعمل التمرير باللمس دائماً */}
         <ScrollView
-          style={{ position: "absolute", left: 0, right: 0, top: headerBottom - 6 * sc, bottom: 0 }}
-          contentContainerStyle={{ paddingHorizontal: side, paddingTop: 10, paddingBottom: Math.max(insets.bottom, 12) + 28, flexGrow: 1 }}
+          style={[{ position: "absolute", left: 0, top: scrollTop, width: stageW, height: winH - scrollTop }, webScrollStyle]}
+          contentContainerStyle={{
+            alignItems: "center",
+            paddingLeft: colLeft + side,
+            paddingRight: colLeft + side,
+            paddingTop: fullBleed ? listTop + 10 : 10,
+            paddingBottom: Math.max(insets.bottom, 12) + 28,
+            flexGrow: 1,
+          }}
           showsVerticalScrollIndicator={false}
+          scrollEnabled
+          bounces
+          alwaysBounceVertical
+          nestedScrollEnabled
+          overScrollMode="always"
+          keyboardShouldPersistTaps="handled"
+          contentInsetAdjustmentBehavior="never"
           refreshControl={
             <RefreshControl
               refreshing={list.isRefetching}
@@ -276,11 +325,12 @@ export default function NotificationsScreen() {
               tintColor="#FFFFFF"
               colors={["#E59400"]}
               progressBackgroundColor="#FFF3CF"
+              progressViewOffset={fullBleed ? listTop : 0}
             />
           }
         >
           {unreadCount > 0 && (
-            <View style={{ flexDirection: "row", justifyContent: "flex-end", marginBottom: 12 }}>
+            <View style={{ width: colW - side * 2, flexDirection: "row", justifyContent: "flex-end", marginBottom: compact ? 8 : 12 }}>
               <Pressable
                 onPress={markAll}
                 accessibilityRole="button"
@@ -290,11 +340,11 @@ export default function NotificationsScreen() {
                   flexDirection: "row",
                   alignItems: "center",
                   gap: 6,
-                  paddingHorizontal: 14,
-                  height: 38,
-                  borderRadius: 19,
+                  paddingHorizontal: compact ? 11 : 14,
+                  height: compact ? 30 : 38,
+                  borderRadius: compact ? 15 : 19,
                   backgroundColor: "#FFF1C4",
-                  borderWidth: 2.5,
+                  borderWidth: compact ? 2 : 2.5,
                   borderColor: "#E59400",
                   opacity: pressed ? 0.8 : 1,
                   shadowColor: "#000",
@@ -303,8 +353,8 @@ export default function NotificationsScreen() {
                   shadowOffset: { width: 0, height: 2 },
                 })}
               >
-                <MaterialIcons name="done-all" size={19} color="#B26A00" />
-                <Text style={{ color: INK, fontSize: 13, fontWeight: "900" }}>تحديد الكل كمقروء</Text>
+                <MaterialIcons name="done-all" size={compact ? 16 : 19} color="#B26A00" />
+                <Text style={{ color: INK, fontSize: compact ? 12 : 13, fontWeight: "900" }}>تحديد الكل كمقروء</Text>
               </Pressable>
             </View>
           )}
@@ -335,21 +385,29 @@ export default function NotificationsScreen() {
           )}
         </ScrollView>
 
-        {/* اللوحة الخشبية + الجرس (ثابتة في الأعلى) */}
-        <View pointerEvents="box-none" style={{ position: "absolute", left: 0, top: 0, width, height: headerBottom }}>
+        {/* قناع الخلفية فوق منطقة اللوحة (يُخفي البطاقات المارّة تحتها كما كان القص سابقاً) — لا يلتقط اللمس */}
+        {fullBleed && (
+          <View pointerEvents="none" style={{ position: "absolute", left: 0, top: 0, width: stageW, height: listTop, overflow: "hidden" }}>
+            {backdrop}
+          </View>
+        )}
+
+        {/* اللوحة الخشبية + الجرس (ثابتة في الأعلى) — لا تلتقط اللمس فلا تمنع السحب */}
+        <View pointerEvents="none" style={{ position: "absolute", left: 0, top: 0, width: stageW, height: headerBottom }}>
           <Image
+            pointerEvents="none"
             source={A.header}
-            style={{ position: "absolute", left: HEADER.x * sc, top: 0, width: HEADER.w * sc, height: HEADER.h * sc }}
+            style={{ position: "absolute", left: colLeft + HEADER.x * sc, top: 0, width: HEADER.w * sc, height: HEADER.h * sc }}
             resizeMode="stretch"
           />
           {unreadCount > 0 && (
             <View
               pointerEvents="none"
-              style={{ position: "absolute", left: 373 * sc - badgeBox / 2, top: 151 * sc - badgeBox / 2, width: badgeBox, height: badgeBox, alignItems: "center", justifyContent: "center" }}
+              style={{ position: "absolute", left: colLeft + 373 * sc - badgeBox / 2, top: 151 * sc - badgeBox / 2, width: badgeBox, height: badgeBox, alignItems: "center", justifyContent: "center" }}
             >
               <Image source={A.badgeRed} style={{ position: "absolute", width: "100%", height: "100%" }} resizeMode="contain" />
               <Text
-                style={{ color: "#FFFFFF", fontSize: Math.max(11, 42 * sc) * (badgeText.length > 2 ? 0.8 : 1), fontWeight: "900", textShadowColor: "rgba(120,0,0,0.6)", textShadowRadius: 2, textShadowOffset: { width: 0, height: 1 } }}
+                style={{ color: "#FFFFFF", fontSize: Math.max(10, 42 * sc) * (badgeText.length > 2 ? 0.8 : 1), fontWeight: "900", textShadowColor: "rgba(120,0,0,0.6)", textShadowRadius: 2, textShadowOffset: { width: 0, height: 1 } }}
               >
                 {badgeText}
               </Text>
@@ -357,13 +415,20 @@ export default function NotificationsScreen() {
           )}
         </View>
 
-        {/* زر الرجوع */}
+        {/* زر الرجوع (يبقى الوحيد القابل للضغط فوق منطقة التمرير) */}
         <Pressable
           onPress={goBack}
           hitSlop={10}
           accessibilityRole="button"
           accessibilityLabel="رجوع"
-          style={({ pressed }) => ({ position: "absolute", left: 10, top: Math.max(insets.top, 8) + 4, width: 42, height: 42, opacity: pressed ? 0.8 : 1 })}
+          style={({ pressed }) => ({
+            position: "absolute",
+            left: 10 + (winW <= W ? insetL : 0),
+            top: (compact ? 6 : Math.max(insets.top, 8) + 4) + (compact ? Math.min(insets.top, 8) : 0),
+            width: backSize,
+            height: backSize,
+            opacity: pressed ? 0.8 : 1,
+          })}
         >
           <Image source={A.close} style={{ width: "100%", height: "100%" }} resizeMode="contain" />
         </Pressable>
