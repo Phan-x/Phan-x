@@ -8,12 +8,15 @@
  *  - رقم المعاملة TXID فريد لكل شبكة (فهرس فريد في قاعدة البيانات)، فلا يمكن استخدام نفس التحويل لطلبي إيداع.
  *  - طلب الإيداع يبقى «قيد الانتظار» ولا يُضاف رصيد إلا عند اعتماد الإدارة بعد التحقق من وصول التحويل فعلياً
  *    (approveDeposit في db.ts). لا توجد إضافة تلقائية للرصيد من العميل.
- *  - تحويل عملات المزرعة إلى USDT والسحب: غير مفعّلين (انظر WALLET_CASHOUT) ويرفضهما الخادم برسالة واضحة.
+ *  - تحويل عملات المزرعة إلى USDT (خصم 5%): حركة رصيد داخلية ذرّية (تُخصم العملات وتُضاف USDT الصافية في معاملة واحدة).
+ *  - السحب: يُحجز الرصيد فوراً ويُسجَّل طلب «قيد الانتظار»؛ لا يُرسَل أي مبلغ على السلسلة تلقائياً.
+ *    الإدارة تراجع الطلب وتُرسل المبلغ يدوياً ثم تعتمده (approveWithdrawal) أو ترفضه فيُعاد الرصيد (rejectWithdrawal).
  */
 import { randomUUID } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import { and, desc, eq, gte, sql } from "drizzle-orm";
 import { depositRequests, transactions, users, walletBalances, withdrawalRequests } from "../drizzle/schema";
+import * as dbm from "./db";
 import { COINS_PER_USDT, getDb } from "./db";
 import { DEPOSIT_ADDRESSES } from "../constants/receive-addresses";
 import { NETWORKS } from "../constants/networks";
@@ -28,15 +31,20 @@ export const MAX_DEPOSIT_USDT = 1_000_000;
 export const MIN_CONVERT_USDT = 0.01;
 const MAX_PENDING_DEPOSITS = 5;
 
+export const MIN_WITHDRAW_USDT = 5;
+export const MAX_WITHDRAW_USDT = 100_000;
+const MAX_PENDING_WITHDRAWALS = 3;
+
 /**
  * مفتاح تشغيل عمليات إخراج الأموال (عملات → USDT، وسحب USDT).
- * مغلق عمداً: لا يوجد في المشروع نظام إرسال حقيقي على السلسلة ولا احتياطي مُتحقَّق منه (انظر FARM_SETUP.md،
- * «Important release condition»). لا تُفعِّله قبل ربطه بنظام دفع حقيقي ومراجعة قانونية/مالية.
+ * مُفعَّل: التحويل داخلي بالكامل، والسحب طلب يدوي تعتمده الإدارة بعد إرسال المبلغ فعلياً.
+ * تنبيه تشغيلي: قبل فتح السحب للعموم تأكد من وجود احتياطي USDT كافٍ ومن المتطلبات القانونية (انظر FARM_SETUP.md).
+ * ضع enabled = false لإيقاف العمليتين فوراً من الخادم.
  */
 export const WALLET_CASHOUT = {
-  enabled: false as boolean,
+  enabled: true as boolean,
   message:
-    "التحويل إلى USDT والسحب غير متاحين حالياً: نظام الدفع الحقيقي غير مُفعّل بعد. لم يُخصم أي رصيد.",
+    "التحويل إلى USDT والسحب غير متاحين حالياً. لم يُخصم أي رصيد.",
 };
 
 const bad = (message: string): never => {
@@ -113,6 +121,9 @@ export function getWalletConfig() {
     usdtToCoinFeePercent: 0,
     minConvertUsdt: MIN_CONVERT_USDT,
     minDepositUsdt: MIN_DEPOSIT_USDT,
+    minWithdrawUsdt: MIN_WITHDRAW_USDT,
+    maxWithdrawUsdt: MAX_WITHDRAW_USDT,
+    withdrawNetworks: NETWORKS.filter((n) => !n.internal).map((n) => ({ code: n.code, name: n.name, chain: n.chain })),
     maxDepositUsdt: MAX_DEPOSIT_USDT,
     depositNetworks,
     cashout: { enabled: WALLET_CASHOUT.enabled, message: WALLET_CASHOUT.message },
@@ -170,6 +181,121 @@ export async function convertUsdtToCoins(userId: number, usdtRaw: string, idempo
     });
     return { success: true as const, duplicate: false, usdt: usdtStr, coins: coinsStr };
   });
+}
+
+/* ---------- عملات المزرعة → USDT (خصم 5%، داخلي وذرّي) ---------- */
+export async function convertCoinsToUsdt(userId: number, coinsRaw: string, idempotencyKey: string) {
+  if (!WALLET_CASHOUT.enabled) throw new TRPCError({ code: "PRECONDITION_FAILED", message: WALLET_CASHOUT.message });
+  const coins = toScaled8(coinsRaw);
+  const gross = coins / COINS_PER_USDT; // USDT قبل الخصم (8 خانات، تقريب لأسفل)
+  if (gross < toScaled8(String(MIN_CONVERT_USDT))) bad(`الحد الأدنى للتحويل ${MIN_CONVERT_USDT * Number(COINS_PER_USDT)} عملة`);
+  const { fee, net } = applyFee(gross, COIN_TO_USDT_FEE_PERCENT);
+  if (net <= 0n) bad("المبلغ صغير جداً");
+  const db = await dbOrThrow();
+  const coinsStr = fromScaled8(coins);
+  const grossStr = fromScaled8(gross);
+  const feeStr = fromScaled8(fee);
+  const netStr = fromScaled8(net);
+
+  return db.transaction(async (tx) => {
+    await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for("update");
+
+    const done = (
+      await tx.execute(
+        sql`SELECT "fromAmount", "toAmount", fee FROM wallet_conversions WHERE "userId" = ${userId} AND "idempotencyKey" = ${idempotencyKey} LIMIT 1`,
+      )
+    ) as any;
+    const prev = (Array.isArray(done) ? done : done?.rows ?? [])[0];
+    if (prev) return { success: true as const, duplicate: true, coins: String(prev.fromAmount), usdt: String(prev.toAmount), fee: String(prev.fee) };
+
+    const debited = await tx
+      .update(walletBalances)
+      .set({ amount: sql`${walletBalances.amount} - ${coinsStr}`, updatedAt: new Date() })
+      .where(and(eq(walletBalances.userId, userId), eq(walletBalances.currency, COIN), gte(walletBalances.amount, coinsStr)))
+      .returning({ id: walletBalances.id });
+    if (!debited.length) bad("رصيد العملات غير كافٍ");
+
+    const usdtRow = (
+      await tx.select().from(walletBalances).where(and(eq(walletBalances.userId, userId), eq(walletBalances.currency, USDT))).limit(1)
+    )[0];
+    if (usdtRow) {
+      await tx.update(walletBalances).set({ amount: sql`${walletBalances.amount} + ${netStr}`, updatedAt: new Date() }).where(eq(walletBalances.id, usdtRow.id));
+    } else {
+      await tx.insert(walletBalances).values({ userId, currency: USDT, amount: netStr });
+    }
+
+    await tx.execute(
+      sql`INSERT INTO wallet_conversions ("userId", direction, "fromCurrency", "fromAmount", "toCurrency", "toAmount", fee, rate, "idempotencyKey")
+          VALUES (${userId}, 'coin_to_usdt', 'COIN', ${coinsStr}, 'USDT', ${netStr}, ${feeStr}, ${fromScaled8(SCALE / COINS_PER_USDT)}, ${idempotencyKey})`,
+    );
+    await tx.insert(transactions).values({
+      transactionId: `CNV-${randomUUID().replace(/-/g, "")}`,
+      userId,
+      type: "transfer",
+      amount: netStr,
+      currency: USDT,
+      status: "completed",
+    });
+    return { success: true as const, duplicate: false, coins: coinsStr, usdt: netStr, fee: feeStr, gross: grossStr };
+  });
+}
+
+/* ---------- طلب سحب USDT (يُحجز الرصيد فوراً وتنفّذه الإدارة يدوياً) ---------- */
+const ADDRESS_RULES: Record<string, RegExp> = {
+  TRC20: /^T[1-9A-HJ-NP-Za-km-z]{33}$/,
+  ERC20: /^0x[0-9a-fA-F]{40}$/,
+  BEP20: /^0x[0-9a-fA-F]{40}$/,
+  OPTIMISM: /^0x[0-9a-fA-F]{40}$/,
+  ARETH: /^0x[0-9a-fA-F]{40}$/,
+  AVAX: /^0x[0-9a-fA-F]{40}$/,
+  OPBNB: /^0x[0-9a-fA-F]{40}$/,
+  POLYGON: /^0x[0-9a-fA-F]{40}$/,
+  CELO: /^0x[0-9a-fA-F]{40}$/,
+  SOL: /^[1-9A-HJ-NP-Za-km-z]{32,44}$/,
+  TON: /^[A-Za-z0-9_-]{48}$/,
+};
+
+export async function createWithdrawal(input: { userId: number; amount: number; network: string; address: string }) {
+  if (!WALLET_CASHOUT.enabled) throw new TRPCError({ code: "PRECONDITION_FAILED", message: WALLET_CASHOUT.message });
+  const network = input.network.toUpperCase();
+  const net = NETWORKS.find((n) => n.code === network && !n.internal);
+  if (!net) bad("شبكة السحب غير مدعومة");
+  const address = input.address.trim();
+  const rule = ADDRESS_RULES[network];
+  if (rule && !rule.test(address)) bad(`عنوان المحفظة غير صالح لشبكة ${network}`);
+  if (!Number.isFinite(input.amount) || input.amount < MIN_WITHDRAW_USDT || input.amount > MAX_WITHDRAW_USDT)
+    bad(`مبلغ السحب يجب أن يكون بين ${MIN_WITHDRAW_USDT} و ${MAX_WITHDRAW_USDT} USDT`);
+  const amount = Math.round(input.amount * 1e8) / 1e8;
+  const db = await dbOrThrow();
+
+  // أقفال السحب التي تضعها الإدارة (فردي / عام)
+  const u = (await db.select().from(users).where(eq(users.id, input.userId)).limit(1))[0];
+  if (!u) throw new TRPCError({ code: "UNAUTHORIZED", message: "المستخدم غير موجود" });
+  if (u.withdrawalLocked) {
+    const st = await dbm.getUserWithdrawalLockState(input.userId);
+    if (st.active) bad("السحب مقفل على حسابك حالياً. تواصل مع الدعم.");
+  }
+  const globalLock = await dbm.getGlobalWithdrawalLock();
+  if (globalLock) {
+    const exempt = await dbm.getGlobalLockExemptIds();
+    if (u.createdAt.getTime() <= globalLock.lockedAt.getTime() && !exempt.has(input.userId))
+      bad("السحب مقفل مؤقتاً على الحسابات. حاول لاحقاً.");
+  }
+
+  const pend = (
+    (await db.execute(sql`SELECT COUNT(*)::int AS c FROM withdrawal_requests WHERE "userId" = ${input.userId} AND status = 'pending'`)) as any
+  );
+  const count = Number((Array.isArray(pend) ? pend : pend?.rows ?? [])[0]?.c ?? 0);
+  if (count >= MAX_PENDING_WITHDRAWALS) bad("لديك طلبات سحب كثيرة قيد المراجعة. انتظر اعتمادها أولاً.");
+
+  try {
+    // createWithdrawalRequest يخصم الرصيد شرطياً (amount >= المطلوب) ويسجّل الطلب في معاملة واحدة.
+    const id = await dbm.createWithdrawalRequest({ userId: input.userId, currency: USDT, amount, address, network });
+    return { id, status: "pending" as const };
+  } catch (err: any) {
+    if (String(err?.message).includes("Insufficient balance")) bad("رصيد USDT غير كافٍ");
+    throw err;
+  }
 }
 
 /* ---------- طلب إيداع مع TXID (لا يُضاف رصيد إلا باعتماد الإدارة) ---------- */
