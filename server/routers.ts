@@ -8,6 +8,7 @@ import { sdk } from "./_core/sdk";
 import { ONE_YEAR_MS } from "../shared/const.js";
 import { ENV } from "./_core/env";
 import * as wallet from "./wallet";
+import * as wheel from "./wheel";
 
 const requestInput = z.object({ currency: z.string().min(2).max(16), amount: z.number().positive().finite(), network: z.string().max(32).optional() });
 
@@ -139,6 +140,11 @@ export const appRouter = router({
       return { success: true } as const;
     }),
   }),
+  wheel: router({
+    state: protectedProcedure.query(({ ctx }) => wheel.getWheelState(ctx.user.id)),
+    spin: protectedProcedure.input(z.object({ requestId: z.string().min(16).max(64).regex(/^[A-Za-z0-9_-]+$/) })).mutation(({ ctx, input }) => wheel.spinWheel(ctx.user.id, input.requestId)),
+    ack: protectedProcedure.input(z.object({ spinId: z.number().int().positive() })).mutation(({ ctx, input }) => wheel.ackWheelSpin(ctx.user.id, input.spinId)),
+  }),
   farm: router({
     catalog: protectedProcedure.query(() => db.getFarmCatalog()),
     state: protectedProcedure.query(({ ctx }) => db.getFarmState(ctx.user.id)),
@@ -171,6 +177,7 @@ export const appRouter = router({
   admin: router({
     stats: adminProcedure.query(() => db.getAdminStats()),
     farmOverview: adminProcedure.query(() => db.listFarmAdminOverview()),
+    wheelSpins: adminProcedure.query(() => wheel.listWheelSpinsAdmin(100)),
     updateFarmAnimal: adminProcedure.input(z.object({ id: z.number().int().positive(), price: z.string().min(1).max(32), dailyRate: z.string().min(1).max(16), active: z.boolean() })).mutation(({ input }) => db.updateFarmCatalogItem(input)),
     globalWithdrawalLock: adminProcedure.query(async () => ({ until: (await db.getGlobalWithdrawalLock())?.until.toISOString() ?? null })),
     lockAllWithdrawals: adminProcedure.input(z.object({ days: z.number().int().min(1).max(365).default(30) }).optional()).mutation(async ({ input }) => ({ until: (await db.setGlobalWithdrawalLock(input?.days ?? 30)).toISOString() })),
