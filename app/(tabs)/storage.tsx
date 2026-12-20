@@ -167,8 +167,8 @@ export default function FarmStorage() {
             <Text style={s.levelNum}>{level}</Text>
           </View>
         </View>
-        <HudPill icon={IMG.coin} value={short(wallet)} width={pillW} onPlus={() => router.push("/receive")} />
-        <HudPill icon={IMG.usdt} value={short(usdt)} width={pillW} onPlus={() => router.push("/receive")} />
+        <HudPill icon={IMG.coin} value={short(wallet)} width={pillW} onPlus={() => router.push({ pathname: "/(tabs)/assets", params: { deposit: "1" } } as never)} />
+        <HudPill icon={IMG.usdt} value={short(usdt)} width={pillW} onPlus={() => router.push({ pathname: "/(tabs)/assets", params: { deposit: "1" } } as never)} />
         <View style={{ flex: 1 }} />
         <Pressable onPress={() => router.replace("/(tabs)")} accessibilityRole="button" accessibilityLabel="إغلاق المخزن والعودة إلى المزرعة" hitSlop={8} style={({ pressed }) => [{ width: closeS, height: closeS, marginTop: 4 }, pressed && { transform: [{ scale: 0.92 }] }]}>
           <Image source={IMG.close} resizeMode="contain" style={{ width: "100%", height: "100%" }} />
