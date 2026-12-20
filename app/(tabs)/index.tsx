@@ -286,7 +286,7 @@ export default function FarmScreen() {
                 {/* يمين: أزرار جانبية */}
                 <Btn {...G} k="sideGift" onPress={() => router.push("/referral")} />
                 <Btn {...G} k="sideFriends" onPress={() => router.push("/referral")} />
-                <Btn {...G} k="sideDeal" onPress={() => router.push("/send")} />
+                <Btn {...G} k="sideDeal" onPress={() => router.push("/lucky-wheel")} />
 
                 {/* أسفل */}
                 <Btn {...G} k="shop" onPress={() => router.push("/(tabs)/store")} />
