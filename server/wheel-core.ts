@@ -20,14 +20,14 @@ export function randomInt(min: number, max?: number): number {
 
 export type WheelPrizeKey = "egg" | "sheep_milk" | "goat_milk" | "cow_milk" | "coins" | "gift_box";
 
-/** نسب الفوز من 1000 (مجموعها 1000 بالضبط): 56 / 12 / 11 / 10 / 10 / 1 بالمئة. */
+/** نسب الفوز من 1000 (مجموعها 1000 بالضبط): بيض 75%، غنم 6.8%، ماعز 6.2%، بقر 5.7%، عملات 5.7%، هدية 0.6%. */
 export const WHEEL_PRIZES: ReadonlyArray<{ key: WheelPrizeKey; weight: number; name: string; productName?: string }> = [
-  { key: "egg", weight: 560, name: "بيضة", productName: "بيضة" },
-  { key: "sheep_milk", weight: 120, name: "حليب الغنم", productName: "حليب الأغنام" },
-  { key: "goat_milk", weight: 110, name: "حليب الماعز", productName: "حليب الماعز" },
-  { key: "cow_milk", weight: 100, name: "حليب البقر", productName: "حليب الأبقار" },
-  { key: "coins", weight: 100, name: "عملات المزرعة" },
-  { key: "gift_box", weight: 10, name: "صندوق الهدية" },
+  { key: "egg", weight: 750, name: "بيضة", productName: "بيضة" },
+  { key: "sheep_milk", weight: 68, name: "حليب الغنم", productName: "حليب الأغنام" },
+  { key: "goat_milk", weight: 62, name: "حليب الماعز", productName: "حليب الماعز" },
+  { key: "cow_milk", weight: 57, name: "حليب البقر", productName: "حليب الأبقار" },
+  { key: "coins", weight: 57, name: "عملات المزرعة" },
+  { key: "gift_box", weight: 6, name: "صندوق الهدية" },
 ];
 export const WHEEL_TOTAL_WEIGHT = WHEEL_PRIZES.reduce((a, p) => a + p.weight, 0);
 export const WHEEL_MAX_COINS = 200;
