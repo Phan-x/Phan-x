@@ -15,7 +15,7 @@
  */
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, BackHandler, Image, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
-import { useFocusEffect, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import QRCode from "qrcode";
 import { trpc } from "@/lib/trpc";
@@ -435,6 +435,15 @@ export default function WalletScreen() {
   const ask = (o: DlgOpts) => new Promise<boolean>((resolve) => setDlg({ ...o, resolve }));
   const say = (title: string, message?: string) => ask({ title, message, confirmLabel: "حسناً", cancelLabel: null });
   const closeDlg = (v: boolean) => { dlg?.resolve(v); setDlg(null); };
+
+  // فتح نافذة الإيداع الجديدة مباشرةً عند القدوم من زر «+» بجانب USDT في الملف الشخصي (?deposit=1)
+  const { deposit: depositParam } = useLocalSearchParams<{ deposit?: string }>();
+  useEffect(() => {
+    if (depositParam === "1") {
+      setModal("deposit");
+      router.setParams({ deposit: undefined } as never);
+    }
+  }, [depositParam]);
 
   // زر الرجوع في أندرويد: يغلق النافذة المفتوحة أولاً ثم يعود للمزرعة
   useEffect(() => {
