@@ -38,12 +38,12 @@ const PRIZE_IMG: Record<PrizeKey, any> = {
 // عرض/ارتفاع صور الجوائز كما في الملفات (لضبط النسب داخل القوائم)
 const PRIZE_AR: Record<PrizeKey, number> = { egg: 154 / 135, sheep_milk: 131 / 164, goat_milk: 106 / 154, cow_milk: 113 / 158, coins: 135 / 113, gift_box: 1 };
 const PRIZE_ROWS: { key: PrizeKey; name: string; detail: string; chance: string }[] = [
-  { key: "egg", name: "بيض", detail: "بيضة واحدة", chance: "56%" },
-  { key: "sheep_milk", name: "حليب الغنم", detail: "عبوة واحدة", chance: "12%" },
-  { key: "goat_milk", name: "حليب الماعز", detail: "عبوة واحدة", chance: "11%" },
-  { key: "cow_milk", name: "حليب البقر", detail: "عبوة واحدة", chance: "10%" },
-  { key: "coins", name: "عملات المزرعة", detail: "حتى 200 عملة", chance: "10%" },
-  { key: "gift_box", name: "صندوق الهدية", detail: "دورة مجانية إضافية", chance: "1%" },
+  { key: "egg", name: "بيض", detail: "بيضة واحدة", chance: "75%" },
+  { key: "sheep_milk", name: "حليب الغنم", detail: "عبوة واحدة", chance: "6.8%" },
+  { key: "goat_milk", name: "حليب الماعز", detail: "عبوة واحدة", chance: "6.2%" },
+  { key: "cow_milk", name: "حليب البقر", detail: "عبوة واحدة", chance: "5.7%" },
+  { key: "coins", name: "عملات المزرعة", detail: "حتى 200 عملة", chance: "5.7%" },
+  { key: "gift_box", name: "صندوق الهدية", detail: "دورة مجانية إضافية", chance: "0.6%" },
 ];
 const WIN_TEXT: Record<PrizeKey, (q: number) => { name: string; amount: string; note: string }> = {
   egg: () => ({ name: "بيضة", amount: "× 1", note: "أُضيفت إلى مخزن البيض" }),
