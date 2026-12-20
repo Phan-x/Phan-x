@@ -3,8 +3,20 @@
  * يُستورد من db.ts (لمنح دورة الإحالة داخل معاملة اعتماد الإيداع) ومن wheel.ts (الدوران نفسه)،
  * ولا يستورد db.ts أبداً حتى لا تنشأ دائرة استيراد.
  */
-import { randomInt } from "node:crypto";
 import { sql } from "drizzle-orm";
+
+/** عدد صحيح منتظم في [min, max) عبر Web Crypto (يعمل على Node وCloudflare Workers) مع رفض الانحياز. */
+export function randomInt(min: number, max?: number): number {
+  const lo = max === undefined ? 0 : min, hi = max === undefined ? min : max;
+  const range = hi - lo;
+  if (!Number.isInteger(range) || range <= 0 || range > 2 ** 32) throw new RangeError("bad random range");
+  const limit = Math.floor(2 ** 32 / range) * range;
+  const buf = new Uint32Array(1);
+  for (;;) {
+    globalThis.crypto.getRandomValues(buf);
+    if (buf[0] < limit) return lo + (buf[0] % range);
+  }
+}
 
 export type WheelPrizeKey = "egg" | "sheep_milk" | "goat_milk" | "cow_milk" | "coins" | "gift_box";
 
@@ -65,31 +77,31 @@ export async function addSpins(tx: any, userId: number, spins: number): Promise<
 }
 
 /**
- * يُستدعى داخل معاملة اعتماد الإيداع (approveDeposit) بعد تعليم الطلب «approved».
+ * يُستدعى داخل معاملة شراء حيوان (buyFarmAnimal) بعد إنشاء الحيوان.
  * يمنح صاحب رابط الدعوة دورة واحدة فقط إذا:
- *  - المستخدم الذي شحن مسجَّل عبر دعوة (referredById) وصاحب الدعوة موجود وغير محظور وليس نفس الشخص؛
- *  - هذا أول إيداع «معتمد» لهذا المستخدم (لا إيداع معتمد سابق)؛
+ *  - المشتري مسجَّل عبر دعوة (referredById) وصاحب الدعوة موجود وغير محظور وليس نفس الشخص؛
+ *  - هذا أول حيوان يشتريه المشتري (لا حيوان آخر له غير هذا)؛
  *  - لم تُمنح دورة عن هذا الصديق من قبل (فهرس فريد على (source, sourceRef) يضمن دورة واحدة لكل صديق حتى مع التزامن).
- * الإيداعات المعلّقة أو المرفوضة لا تصل إلى هنا أصلاً. أي خطأ هنا لا يُفشل اعتماد الإيداع (savepoint).
+ * أي خطأ هنا لا يُفشل عملية الشراء (savepoint).
  */
-export async function grantReferralSpinOnFirstDeposit(tx: any, request: { id: number; userId: number }): Promise<{ granted: boolean; reason?: string }> {
+export async function grantReferralSpinOnFirstAnimal(tx: any, purchase: { userId: number; animalId: number }): Promise<{ granted: boolean; reason?: string }> {
   try {
     return await tx.transaction(async (sp: any) => {
       await ensureWheelSchema(sp);
-      const u = rowsOf(await sp.execute(sql`SELECT "referredById" FROM users WHERE id = ${request.userId} LIMIT 1`))[0];
+      const u = rowsOf(await sp.execute(sql`SELECT "referredById" FROM users WHERE id = ${purchase.userId} LIMIT 1`))[0];
       const referrerId = u?.referredById == null ? null : Number(u.referredById);
-      if (!referrerId || referrerId === request.userId) return { granted: false, reason: "no_referrer" };
+      if (!referrerId || referrerId === purchase.userId) return { granted: false, reason: "no_referrer" };
       const ref = rowsOf(await sp.execute(sql`SELECT id, "isBanned" FROM users WHERE id = ${referrerId} LIMIT 1`))[0];
       if (!ref || ref.isBanned) return { granted: false, reason: "referrer_unavailable" };
-      const prior = rowsOf(await sp.execute(sql`SELECT COUNT(*)::int AS c FROM deposit_requests WHERE "userId" = ${request.userId} AND status = 'approved' AND id <> ${request.id}`))[0];
-      if (Number(prior?.c ?? 0) > 0) return { granted: false, reason: "not_first_deposit" };
-      const ins = rowsOf(await sp.execute(sql`INSERT INTO wheel_spin_grants ("userId", source, "sourceRef", spins) VALUES (${referrerId}, 'referral', ${String(request.userId)}, 1) ON CONFLICT (source, "sourceRef") DO NOTHING RETURNING id`));
+      const prior = rowsOf(await sp.execute(sql`SELECT COUNT(*)::int AS c FROM farm_animals WHERE "userId" = ${purchase.userId} AND id <> ${purchase.animalId}`))[0];
+      if (Number(prior?.c ?? 0) > 0) return { granted: false, reason: "not_first_animal" };
+      const ins = rowsOf(await sp.execute(sql`INSERT INTO wheel_spin_grants ("userId", source, "sourceRef", spins) VALUES (${referrerId}, 'referral', ${String(purchase.userId)}, 1) ON CONFLICT (source, "sourceRef") DO NOTHING RETURNING id`));
       if (!ins.length) return { granted: false, reason: "already_granted" };
       await addSpins(sp, referrerId, 1);
       return { granted: true };
     });
   } catch (e) {
-    console.error("[wheel] referral spin grant failed (deposit approval unaffected):", e instanceof Error ? e.message : e);
+    console.error("[wheel] referral spin grant failed (purchase unaffected):", e instanceof Error ? e.message : e);
     return { granted: false, reason: "error" };
   }
 }
