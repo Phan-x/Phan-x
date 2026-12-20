@@ -223,12 +223,6 @@ export default function LuckyWheelScreen() {
     <View style={s.root} onLayout={(e) => { const { width, height } = e.nativeEvent.layout; if (width > 0 && height > 0) setBox0((b) => (b.w === width && b.h === height ? b : { w: width, h: height })); }}>
       <Image source={A.bg} style={StyleSheet.absoluteFill} resizeMode="cover" />
       <View style={[StyleSheet.absoluteFill, { backgroundColor: "rgba(20,40,10,0.28)" }]} />
-      {/* DEBUG مؤقت: يُحذف بعد حل المشكلة */}
-      <Pressable onPress={() => { if (router.canGoBack()) router.back(); else router.replace("/(tabs)" as never); }} style={{ position: "absolute", top: 8, left: 8, right: 8, zIndex: 9999, backgroundColor: "rgba(190,0,0,0.9)", padding: 6, borderRadius: 8 }}>
-        <Text style={{ color: "#fff", fontSize: 13, fontWeight: "800" }}>
-          {`wheel v5 | win ${Math.round(dims.width)}x${Math.round(dims.height)} | box ${Math.round(box0.w)}x${Math.round(box0.h)} | sc ${sc.toFixed(3)} | user ${user ? "yes" : "no"} | loading ${loading ? "yes" : "no"} | q ${state.status}${state.error ? " | " + state.error.message : ""} | (اضغط للرجوع)`}
-        </Text>
-      </Pressable>
       <View style={{ width: W * sc, height: H * sc }}>
         <View style={stageStyle}>
           {/* الزخارف */}
