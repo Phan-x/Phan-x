@@ -36,6 +36,7 @@ import {
 
 import { ENV } from "./_core/env";
 import { TRADE_DAILY_RATE } from "../constants/cwaax";
+import { ensureWheelSchema, grantReferralSpinOnFirstDeposit } from "./wheel-core";
 
 let _db: ReturnType<typeof drizzle> | null = null;
 let _databaseUrl = "";
@@ -2253,6 +2254,9 @@ export async function approveDeposit(
     );
   }
 
+  // جداول عجلة الحظ خارج معاملة الاعتماد (فشلها لا يمنع اعتماد الإيداع)
+  await ensureWheelSchema(db).catch((e) => console.error("[wheel] schema:", e instanceof Error ? e.message : e));
+
   return withDbRetry(() => db.transaction(
     async (tx) => {
       const request =
@@ -2418,6 +2422,9 @@ export async function approveDeposit(
                 request.amount,
             }),
         });
+
+      // عجلة الحظ: أول إيداع معتمد لصديق مدعو = دورة مجانية واحدة لصاحب رابط الدعوة (لا تُفشل الاعتماد عند الخطأ)
+      await grantReferralSpinOnFirstDeposit(tx, { id: request.id, userId: request.userId });
 
       return {
         changed: true,
@@ -2877,6 +2884,9 @@ async function ensureFarmSchema(db: any) {
   return farmSchemaPromise;
 }
 
+/** يتيح لوحدات أخرى (عجلة الحظ) التأكد من وجود جداول المزرعة قبل الكتابة فيها. */
+export async function ensureFarmTables(db: any) { await ensureFarmSchema(db); }
+
 export async function getFarmCatalog() {
   const db = await getDb();
   if (!db) return [];
@@ -2971,67 +2981,4 @@ export async function updateFarmCatalogItem(input: { id: number; price: string; 
   const updated = await db.update(farmAnimalCatalog).set({ price: input.price, dailyRate: input.dailyRate, active: input.active, updatedAt: new Date() }).where(eq(farmAnimalCatalog.id, input.id)).returning();
   if (!updated.length) throw new Error("نوع الحيوان غير موجود");
   return updated[0];
-}
-
-/* =========================
-   PLAYER PROFILE (الملف الشخصي للاعب)
-   جدول مستقل ومضاف فقط: لا يمس المستخدمين ولا الأرصدة ولا المزرعة.
-========================= */
-let profileSchemaPromise: Promise<void> | null = null;
-async function ensureProfileSchema(db: any) {
-  if (!profileSchemaPromise) {
-    profileSchemaPromise = (async () => {
-      await db.execute(sql.raw(`CREATE TABLE IF NOT EXISTS player_profiles ("userId" INTEGER PRIMARY KEY, nickname VARCHAR(48), "avatarKey" VARCHAR(16) NOT NULL DEFAULT 'boy', "avatarData" TEXT, "updatedAt" TIMESTAMP NOT NULL DEFAULT NOW())`));
-    })().catch((e) => { profileSchemaPromise = null; throw e; });
-  }
-  return profileSchemaPromise;
-}
-
-export type PlayerProfileRow = { nickname: string | null; avatarKey: string; avatarData: string | null };
-
-export async function getPlayerProfile(userId: number): Promise<PlayerProfileRow> {
-  const db = await getDb();
-  if (!db) throw new Error("Database not available");
-  await ensureProfileSchema(db);
-  const r: any = await db.execute(sql`SELECT nickname, "avatarKey", "avatarData" FROM player_profiles WHERE "userId" = ${userId} LIMIT 1`);
-  const rows = Array.isArray(r) ? r : (r?.rows ?? []);
-  const row = rows[0];
-  return row
-    ? { nickname: row.nickname ?? null, avatarKey: row.avatarKey ?? "boy", avatarData: row.avatarData ?? null }
-    : { nickname: null, avatarKey: "boy", avatarData: null };
-}
-
-export async function updatePlayerProfile(
-  userId: number,
-  patch: { nickname?: string; avatarKey?: string; avatarData?: string | null },
-): Promise<PlayerProfileRow> {
-  const db = await getDb();
-  if (!db) throw new Error("Database not available");
-  await ensureProfileSchema(db);
-  const cur = await getPlayerProfile(userId);
-  const next: PlayerProfileRow = {
-    nickname: patch.nickname !== undefined ? patch.nickname : cur.nickname,
-    avatarKey: patch.avatarKey !== undefined ? patch.avatarKey : cur.avatarKey,
-    // الصورة المخصصة تُخزَّن فقط عندما يكون المفتاح custom؛ اختيار صورة جاهزة يمسحها
-    avatarData: patch.avatarKey !== undefined ? (patch.avatarKey === "custom" ? (patch.avatarData ?? cur.avatarData) : null) : cur.avatarData,
-  };
-  if (next.avatarKey === "custom" && !next.avatarData) next.avatarKey = "boy";
-  await db.execute(sql`INSERT INTO player_profiles ("userId", nickname, "avatarKey", "avatarData", "updatedAt") VALUES (${userId}, ${next.nickname}, ${next.avatarKey}, ${next.avatarData}, NOW()) ON CONFLICT ("userId") DO UPDATE SET nickname = EXCLUDED.nickname, "avatarKey" = EXCLUDED."avatarKey", "avatarData" = EXCLUDED."avatarData", "updatedAt" = NOW()`);
-  return next;
-}
-
-/** لقطة كاملة لتقدّم اللاعب (قراءة فقط) تُستخدم لزر «حفظ تقدم اللعبة / نسخ احتياطي». */
-export async function getPlayerProgressSnapshot(userId: number) {
-  const [state, profile] = await Promise.all([getFarmState(userId), getPlayerProfile(userId)]);
-  const balances = (await getWalletBalances(userId)).map((b: any) => ({ currency: b.currency, amount: String(b.amount) }));
-  const productions = state.productions as any[];
-  return {
-    app: "CwaAX Farm",
-    version: 1,
-    generatedAt: new Date().toISOString(),
-    player: { id: userId, nickname: profile.nickname },
-    balances,
-    animals: (state.animals as any[]).map((a) => ({ id: a.id, type: a.animalType, name: a.displayName, product: a.productName, purchasePrice: String(a.purchasePrice), dailyRate: String(a.dailyRate), purchasedAt: a.purchasedAt, nextProductionAt: a.nextProductionAt })),
-    productions: { total: productions.length, collected: productions.filter((p) => p.collectedAt).length, pending: productions.filter((p) => !p.collectedAt).length },
-  };
 }
