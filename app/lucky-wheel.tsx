@@ -183,7 +183,7 @@ export default function LuckyWheelScreen() {
 
   const onSpin = useCallback(async () => {
     if (busy || win) return;
-    if (spins < 1) { toast("ليس لديك دورات. ادعُ صديقاً ليكمل أول شحن له لتحصل على دورة مجانية."); return; }
+    if (spins < 1) { toast("ليس لديك دورات. ادعُ صديقاً ليشتري أول حيوان في المزرعة لتحصل على دورة مجانية."); return; }
     setBusy(true); setMsg(null);
     try {
       let id = await AsyncStorage.getItem(PENDING_KEY).catch(() => null);
@@ -226,7 +226,7 @@ export default function LuckyWheelScreen() {
       {/* DEBUG مؤقت: يُحذف بعد حل المشكلة */}
       <Pressable onPress={() => { if (router.canGoBack()) router.back(); else router.replace("/(tabs)" as never); }} style={{ position: "absolute", top: 8, left: 8, right: 8, zIndex: 9999, backgroundColor: "rgba(190,0,0,0.9)", padding: 6, borderRadius: 8 }}>
         <Text style={{ color: "#fff", fontSize: 13, fontWeight: "800" }}>
-          {`wheel v4 | win ${Math.round(dims.width)}x${Math.round(dims.height)} | box ${Math.round(box0.w)}x${Math.round(box0.h)} | sc ${sc.toFixed(3)} | user ${user ? "yes" : "no"} | loading ${loading ? "yes" : "no"} | q ${state.status}${state.error ? " | " + state.error.message : ""} | (اضغط للرجوع)`}
+          {`wheel v5 | win ${Math.round(dims.width)}x${Math.round(dims.height)} | box ${Math.round(box0.w)}x${Math.round(box0.h)} | sc ${sc.toFixed(3)} | user ${user ? "yes" : "no"} | loading ${loading ? "yes" : "no"} | q ${state.status}${state.error ? " | " + state.error.message : ""} | (اضغط للرجوع)`}
         </Text>
       </Pressable>
       <View style={{ width: W * sc, height: H * sc }}>
@@ -271,7 +271,7 @@ export default function LuckyWheelScreen() {
               <Text style={s.counterLabel}>دوراتك المتاحة:</Text>
               <Text style={s.counterNum}>{spins}</Text>
             </View>
-            <Text style={s.counterHint}>احصل على دورة مجانية عند دعوة صديق وإكماله أول شحن مؤكد له</Text>
+            <Text style={s.counterHint}>احصل على دورة مجانية عند دعوة صديق وشرائه أول حيوان في المزرعة</Text>
             <Pressable onPress={copyInvite} disabled={!inviteLink} style={({ pressed }) => [s.inviteBtn, pressed && { opacity: 0.8 }]}>
               <Text style={s.inviteText}>نسخ رابط الدعوة</Text>
             </Pressable>
@@ -350,11 +350,11 @@ const RAW: Record<string, Record<string, any>> = {
   prizeDetail: { fontSize: 21, fontWeight: "700", color: "#8A5A2B", textAlign: "right" },
   chance: { minWidth: 84, paddingVertical: 6, borderRadius: 14, backgroundColor: "#7BB63A", alignItems: "center", borderWidth: 2, borderColor: "#4E8A1E" },
   chanceText: { fontSize: 26, fontWeight: "900", color: "#fff" },
-  counter: { position: "absolute", left: 95, top: 966, width: 622, height: 205, borderRadius: 26, backgroundColor: WOOD, borderWidth: 6, borderColor: WOOD_DARK, padding: 10 },
+  counter: { position: "absolute", left: 95, top: 952, width: 622, height: 242, borderRadius: 26, backgroundColor: WOOD, borderWidth: 6, borderColor: WOOD_DARK, padding: 10 },
   counterTop: { flexDirection: "row-reverse", alignItems: "center", justifyContent: "center", gap: 14, backgroundColor: CREAM, borderTopLeftRadius: 18, borderTopRightRadius: 18, paddingVertical: 6 },
   counterLabel: { fontSize: 38, fontWeight: "900", color: INK },
   counterNum: { fontSize: 56, fontWeight: "900", color: INK, minWidth: 54, textAlign: "center" },
-  counterHint: { fontSize: 23, fontWeight: "800", color: INK, textAlign: "center", backgroundColor: CREAM, paddingHorizontal: 14, paddingBottom: 6 },
+  counterHint: { fontSize: 22, fontWeight: "800", color: INK, textAlign: "center", backgroundColor: CREAM, paddingHorizontal: 14, paddingBottom: 6 },
   inviteBtn: { flex: 1, marginTop: 6, borderRadius: 14, backgroundColor: "#F0A81C", borderWidth: 3, borderColor: "#B36F00", alignItems: "center", justifyContent: "center" },
   inviteText: { fontSize: 28, fontWeight: "900", color: "#4A2606" },
   toast: { position: "absolute", left: 100, width: 1112, top: 925, alignItems: "center" },
