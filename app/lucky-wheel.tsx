@@ -95,8 +95,15 @@ function play(name: keyof typeof SND) {
 export default function LuckyWheelScreen() {
   const router = useRouter();
   const { user, loading } = useAuth();
-  const { width: ww, height: wh } = useWindowDimensions();
-  const sc = Math.min(ww / W, wh / H);
+  const dims = useWindowDimensions();
+  // قياس الحاوية الفعلي (الأوثق)، مع بدائل إن كانت أبعاد النافذة 0 أثناء التحميل الأول على الويب
+  const [box0, setBox0] = useState({ w: 0, h: 0 });
+  const webW = Platform.OS === "web" && typeof window !== "undefined" ? window.innerWidth : 0;
+  const webH = Platform.OS === "web" && typeof window !== "undefined" ? window.innerHeight : 0;
+  const ww = box0.w || dims.width || webW || 360;
+  const wh = box0.h || dims.height || webH || 640;
+  const rawSc = Math.min(ww / W, wh / H);
+  const sc = Number.isFinite(rawSc) && rawSc > 0 ? rawSc : 0.3;
   const utils = trpc.useUtils();
 
   const state = trpc.wheel.state.useQuery(undefined, { enabled: !!user, refetchOnWindowFocus: true });
@@ -207,15 +214,15 @@ export default function LuckyWheelScreen() {
   const rotate = rot.interpolate({ inputRange: [0, 360], outputRange: ["0deg", "360deg"] });
   const kick = pointerKick.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "-16deg"] });
 
-  const stageStyle = { width: W, height: H, transform: [{ translateX: -(W - W * sc) / 2 }, { translateY: -(H - H * sc) / 2 }, { scale: sc }] };
+  const stageStyle = { width: W, height: H, flexShrink: 0, overflow: "hidden" as const, transform: [{ translateX: -(W - W * sc) / 2 }, { translateY: -(H - H * sc) / 2 }, { scale: sc }] };
   const canSpin = !busy && !win && spins > 0;
 
   return (
-    <View style={s.root}>
+    <View style={s.root} onLayout={(e) => { const { width, height } = e.nativeEvent.layout; if (width > 0 && height > 0) setBox0((b) => (b.w === width && b.h === height ? b : { w: width, h: height })); }}>
       <Image source={A.bg} style={StyleSheet.absoluteFill} resizeMode="cover" />
       <View style={[StyleSheet.absoluteFill, { backgroundColor: "rgba(20,40,10,0.28)" }]} />
       <View style={{ width: W * sc, height: H * sc }}>
-        <View style={[stageStyle, { direction: "rtl" } as any]}>
+        <View style={stageStyle}>
           {/* الزخارف */}
           <Image source={A.flowerL} style={box(L.flowerL)} resizeMode="contain" />
           <Image source={A.flowerR} style={box(L.flowerR)} resizeMode="contain" />
@@ -314,7 +321,7 @@ const s = StyleSheet.create({
   root: { flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: "#3c7a2a", overflow: "hidden" },
   prizePanel: { position: "absolute", left: 782, top: 292, width: 505, height: 660, borderRadius: 30, backgroundColor: WOOD, borderWidth: 6, borderColor: WOOD_DARK, padding: 18, paddingTop: 54 },
   prizeInner: { flex: 1, borderRadius: 20, backgroundColor: CREAM, padding: 10, justifyContent: "space-between", borderWidth: 3, borderColor: "#E7B65E" },
-  prizeRow: { flexDirection: "row", alignItems: "center", backgroundColor: ROW, borderRadius: 18, height: 88, paddingHorizontal: 12 },
+  prizeRow: { flexDirection: "row-reverse", alignItems: "center", backgroundColor: ROW, borderRadius: 18, height: 88, paddingHorizontal: 12 },
   prizeIconBox: { width: 104, height: 80, alignItems: "center", justifyContent: "center" },
   prizeText: { flex: 1, paddingHorizontal: 10 },
   prizeName: { fontSize: 30, fontWeight: "900", color: INK, textAlign: "right" },
@@ -322,7 +329,7 @@ const s = StyleSheet.create({
   chance: { minWidth: 84, paddingVertical: 6, borderRadius: 14, backgroundColor: "#7BB63A", alignItems: "center", borderWidth: 2, borderColor: "#4E8A1E" },
   chanceText: { fontSize: 26, fontWeight: "900", color: "#fff" },
   counter: { position: "absolute", left: 95, top: 966, width: 622, height: 205, borderRadius: 26, backgroundColor: WOOD, borderWidth: 6, borderColor: WOOD_DARK, padding: 10 },
-  counterTop: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 14, backgroundColor: CREAM, borderTopLeftRadius: 18, borderTopRightRadius: 18, paddingVertical: 6 },
+  counterTop: { flexDirection: "row-reverse", alignItems: "center", justifyContent: "center", gap: 14, backgroundColor: CREAM, borderTopLeftRadius: 18, borderTopRightRadius: 18, paddingVertical: 6 },
   counterLabel: { fontSize: 38, fontWeight: "900", color: INK },
   counterNum: { fontSize: 56, fontWeight: "900", color: INK, minWidth: 54, textAlign: "center" },
   counterHint: { fontSize: 23, fontWeight: "800", color: INK, textAlign: "center", backgroundColor: CREAM, paddingHorizontal: 14, paddingBottom: 6 },
