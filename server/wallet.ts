@@ -31,6 +31,22 @@ export const MAX_DEPOSIT_USDT = 1_000_000;
 export const MIN_CONVERT_USDT = 0.01;
 const MAX_PENDING_DEPOSITS = 5;
 
+/**
+ * الشبكات المسموح بها فقط، وتُعرض فعلياً فقط إن كان لها عنوان إيداع مسجَّل في DEPOSIT_ADDRESSES.
+ * (TON مدرجة هنا لكنها لا تظهر ولا تُقبل ما لم يُضَف لها عنوان حقيقي من مالك المحفظة.)
+ */
+export const SUPPORTED_NETWORK_CODES = ["TRC20", "ERC20", "BEP20", "TON"] as const;
+export const isNetworkAvailable = (code: string) =>
+  (SUPPORTED_NETWORK_CODES as readonly string[]).includes(code) && !!DEPOSIT_ADDRESSES[code];
+
+/** صيغة رقم المعاملة لكل شبكة — تمنع لصق TXID من شبكة أخرى. */
+const TXID_RULES: Record<string, { re: RegExp; hint: string }> = {
+  TRC20: { re: /^[0-9a-fA-F]{64}$/, hint: "64 خانة (0-9 و a-f) بدون 0x" },
+  ERC20: { re: /^0x[0-9a-fA-F]{64}$/, hint: "يبدأ بـ 0x ثم 64 خانة" },
+  BEP20: { re: /^0x[0-9a-fA-F]{64}$/, hint: "يبدأ بـ 0x ثم 64 خانة" },
+  TON: { re: /^([0-9a-fA-F]{64}|[A-Za-z0-9+/_-]{43,44}={0,2})$/, hint: "هاش المعاملة (64 خانة أو base64)" },
+};
+
 export const MIN_WITHDRAW_USDT = 5;
 export const MAX_WITHDRAW_USDT = 100_000;
 const MAX_PENDING_WITHDRAWALS = 3;
@@ -109,11 +125,20 @@ function pgCode(err: any): string | undefined {
 
 /* ---------- الإعدادات العامة التي تعرضها الواجهة ---------- */
 export function getWalletConfig() {
-  const depositNetworks = NETWORKS.filter((n) => !n.internal && DEPOSIT_ADDRESSES[n.code]).map((n) => ({
+  const networks = NETWORKS.filter((n) => !n.internal && isNetworkAvailable(n.code)).map((n) => ({
     code: n.code,
     name: n.name,
     chain: n.chain,
+    logo: n.logo ?? null,
+    color: n.color,
+    feeUsd: n.feeUsd,
+    feeToken: n.feeToken,
     address: DEPOSIT_ADDRESSES[n.code],
+    minDeposit: MIN_DEPOSIT_USDT,
+    minWithdraw: MIN_WITHDRAW_USDT,
+    txidHint: TXID_RULES[n.code]?.hint ?? "",
+    addressPattern: ADDRESS_RULES[n.code]?.source ?? null,
+    sameAddressFormatAs: n.code === "ERC20" ? "BEP20" : n.code === "BEP20" ? "ERC20" : null,
   }));
   return {
     coinsPerUsdt: Number(COINS_PER_USDT),
@@ -121,11 +146,11 @@ export function getWalletConfig() {
     usdtToCoinFeePercent: 0,
     minConvertUsdt: MIN_CONVERT_USDT,
     minDepositUsdt: MIN_DEPOSIT_USDT,
+    maxDepositUsdt: MAX_DEPOSIT_USDT,
     minWithdrawUsdt: MIN_WITHDRAW_USDT,
     maxWithdrawUsdt: MAX_WITHDRAW_USDT,
-    withdrawNetworks: NETWORKS.filter((n) => !n.internal).map((n) => ({ code: n.code, name: n.name, chain: n.chain })),
-    maxDepositUsdt: MAX_DEPOSIT_USDT,
-    depositNetworks,
+    depositNetworks: networks,
+    withdrawNetworks: networks.map(({ address, ...rest }) => rest),
     cashout: { enabled: WALLET_CASHOUT.enabled, message: WALLET_CASHOUT.message },
   };
 }
@@ -258,8 +283,7 @@ const ADDRESS_RULES: Record<string, RegExp> = {
 export async function createWithdrawal(input: { userId: number; amount: number; network: string; address: string }) {
   if (!WALLET_CASHOUT.enabled) throw new TRPCError({ code: "PRECONDITION_FAILED", message: WALLET_CASHOUT.message });
   const network = input.network.toUpperCase();
-  const net = NETWORKS.find((n) => n.code === network && !n.internal);
-  if (!net) bad("شبكة السحب غير مدعومة");
+  if (!isNetworkAvailable(network)) bad("شبكة السحب غير مدعومة");
   const address = input.address.trim();
   const rule = ADDRESS_RULES[network];
   if (rule && !rule.test(address)) bad(`عنوان المحفظة غير صالح لشبكة ${network}`);
@@ -300,13 +324,13 @@ export async function createWithdrawal(input: { userId: number; amount: number; 
 
 /* ---------- طلب إيداع مع TXID (لا يُضاف رصيد إلا باعتماد الإدارة) ---------- */
 export async function createDepositWithTxid(input: { userId: number; amount: number; network: string; txid?: string }) {
-  const db = await dbOrThrow();
   const network = input.network.toUpperCase();
-  if (!DEPOSIT_ADDRESSES[network]) bad("شبكة الإيداع غير مدعومة");
+  if (!isNetworkAvailable(network)) bad("شبكة الإيداع غير مدعومة");
   if (!Number.isFinite(input.amount) || input.amount < MIN_DEPOSIT_USDT || input.amount > MAX_DEPOSIT_USDT)
     bad(`مبلغ الإيداع يجب أن يكون بين ${MIN_DEPOSIT_USDT} و ${MAX_DEPOSIT_USDT} USDT`);
   const txid = input.txid?.trim();
-  if (txid && !/^(0x)?[A-Za-z0-9]{16,120}$/.test(txid)) bad("رقم المعاملة TXID غير صالح");
+  if (txid && !TXID_RULES[network].re.test(txid)) bad(`رقم المعاملة TXID لا يطابق شبكة ${network} (${TXID_RULES[network].hint})`);
+  const db = await dbOrThrow();
 
   try {
     return await db.transaction(async (tx) => {
