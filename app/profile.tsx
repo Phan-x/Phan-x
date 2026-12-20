@@ -343,7 +343,7 @@ export default function ProfileScreen() {
     <View style={st.cream}>
       <BalanceRow k={k} icon={A.coin} label={T.gold} value={fmt(gold)} plusLabel={T.gold} onPlus={() => router.push("/(tabs)/storage" as never)} />
       <View style={st.sep} />
-      <BalanceRow k={k} icon={A.usdt} label={T.usdt} value={fmt(usdt, 4)} plusLabel="USDT +" onPlus={() => router.push("/receive" as never)} />
+      <BalanceRow k={k} icon={A.usdt} label={T.usdt} value={fmt(usdt, 4)} plusLabel="USDT +" onPlus={() => router.push({ pathname: "/(tabs)/assets", params: { deposit: "1" } } as never)} />
     </View>
   );
 
