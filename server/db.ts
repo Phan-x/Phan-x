@@ -1845,6 +1845,21 @@ export async function listTransactions(
 
 const REFERRAL_RATES = [0.10, 0.05, 0.025];
 
+let referralIndexReady: Promise<void> | null = null;
+// فهرس فريد: إيداع واحد لا يمنح أكثر من عمولة واحدة لكل مستوى (يُنشأ مرة واحدة؛ فشله لا يوقف النظام)
+function ensureReferralRewardsIndex(db: any): Promise<void> {
+  if (!referralIndexReady) {
+    referralIndexReady = (async () => {
+      try {
+        await db.execute(sql.raw('CREATE UNIQUE INDEX IF NOT EXISTS referral_rewards_deposit_level_unique ON referral_rewards ("depositRequestId", level)'));
+      } catch (e) {
+        console.error("[referral] unique index not created:", e instanceof Error ? e.message : e);
+      }
+    })();
+  }
+  return referralIndexReady;
+}
+
 // Walks up to 3 levels of the referral chain starting from the person who
 // deposited, and credits each ancestor referrer a percentage of the
 // deposit directly into their wallet balance:
@@ -1866,6 +1881,7 @@ async function creditReferralChain(
 ) {
   let childId =
     params.sourceUserId;
+  const visited = new Set<number>([params.sourceUserId]);
 
   for (
     let level = 1;
@@ -1896,11 +1912,32 @@ async function creditReferralChain(
     const referrerId =
       child.referredById as number;
 
+    // حماية: لا حلقات في السلسلة، ولا عمولة لصاحب الإيداع على إيداعه الشخصي
+    if (visited.has(referrerId)) {
+      break;
+    }
+    visited.add(referrerId);
+
     const commission =
       params.depositAmount *
       REFERRAL_RATES[level - 1];
 
-    if (commission > 0) {
+    // عدم احتساب نفس الإيداع/المستوى مرتين (بالإضافة إلى الفهرس الفريد في قاعدة البيانات)
+    const already =
+      (
+        await tx
+          .select({ id: referralRewards.id })
+          .from(referralRewards)
+          .where(
+            and(
+              eq(referralRewards.depositRequestId, params.depositRequestId),
+              eq(referralRewards.level, level),
+            ),
+          )
+          .limit(1)
+      )[0];
+
+    if (commission > 0 && !already) {
       const balance =
         (
           await tx
@@ -2111,6 +2148,8 @@ export async function getReferralStats(
           referralRewards.level,
         commission:
           referralRewards.commission,
+        depositAmount:
+          referralRewards.depositAmount,
         currency:
           referralRewards.currency,
         createdAt:
@@ -2253,6 +2292,8 @@ export async function approveDeposit(
       "Database not available",
     );
   }
+
+  await ensureReferralRewardsIndex(db);
 
   return withDbRetry(() => db.transaction(
     async (tx) => {
@@ -2419,6 +2460,20 @@ export async function approveDeposit(
                 request.amount,
             }),
         });
+
+      // عمولات الإحالة (3 مستويات): بعد تأكيد الإيداع فقط، مرة واحدة، من الخادم. فشلها لا يُفشل اعتماد الإيداع.
+      try {
+        await tx.transaction(async (sp: any) => {
+          await creditReferralChain(sp, {
+            sourceUserId: request.userId,
+            depositRequestId: request.id,
+            depositAmount: Number(request.amount),
+            currency: request.currency,
+          });
+        });
+      } catch (e) {
+        console.error("[referral] commission failed for deposit", request.id, e instanceof Error ? e.message : e);
+      }
 
       return {
         changed: true,
