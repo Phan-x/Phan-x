@@ -70,7 +70,6 @@ const L = {
   spin: [808, 991, 442, 148], ticket: [170, 991, 81, 68], panelTitle: [862, 258, 345, 96],
   flowerL: [57, 834, 99, 91], flowerR: [650, 826, 121, 124],
 } as const;
-const box = (b: readonly number[]) => ({ position: "absolute" as const, left: b[0], top: b[1], width: b[2], height: b[3] });
 const WHEEL_SIZE = 720, WHEEL_CX = 397, WHEEL_CY = 572;
 const HUB = 200;
 
@@ -104,6 +103,9 @@ export default function LuckyWheelScreen() {
   const wh = box0.h || dims.height || webH || 640;
   const rawSc = Math.min(ww / W, wh / H);
   const sc = Number.isFinite(rawSc) && rawSc > 0 ? rawSc : 0.3;
+  // بدون transform: كل المقاسات تُضرب في المقياس مباشرة (التحويل على عنصر ضخم لا يُرسم على بعض أجهزة أندرويد)
+  const s = useMemo(() => scaleStyles(RAW, sc), [sc]);
+  const box = (b: readonly number[]) => ({ position: "absolute" as const, left: b[0] * sc, top: b[1] * sc, width: b[2] * sc, height: b[3] * sc });
   const utils = trpc.useUtils();
 
   const state = trpc.wheel.state.useQuery(undefined, { enabled: !!user, refetchOnWindowFocus: true });
@@ -214,7 +216,7 @@ export default function LuckyWheelScreen() {
   const rotate = rot.interpolate({ inputRange: [0, 360], outputRange: ["0deg", "360deg"] });
   const kick = pointerKick.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "-16deg"] });
 
-  const stageStyle = { width: W, height: H, flexShrink: 0, overflow: "hidden" as const, transform: [{ translateX: -(W - W * sc) / 2 }, { translateY: -(H - H * sc) / 2 }, { scale: sc }] };
+  const stageStyle = { width: W * sc, height: H * sc };
   const canSpin = !busy && !win && spins > 0;
 
   return (
@@ -224,7 +226,7 @@ export default function LuckyWheelScreen() {
       {/* DEBUG مؤقت: يُحذف بعد حل المشكلة */}
       <Pressable onPress={() => { if (router.canGoBack()) router.back(); else router.replace("/(tabs)" as never); }} style={{ position: "absolute", top: 8, left: 8, right: 8, zIndex: 9999, backgroundColor: "rgba(190,0,0,0.9)", padding: 6, borderRadius: 8 }}>
         <Text style={{ color: "#fff", fontSize: 13, fontWeight: "800" }}>
-          {`wheel v3 | win ${Math.round(dims.width)}x${Math.round(dims.height)} | box ${Math.round(box0.w)}x${Math.round(box0.h)} | sc ${sc.toFixed(3)} | user ${user ? "yes" : "no"} | loading ${loading ? "yes" : "no"} | q ${state.status}${state.error ? " | " + state.error.message : ""} | (اضغط للرجوع)`}
+          {`wheel v4 | win ${Math.round(dims.width)}x${Math.round(dims.height)} | box ${Math.round(box0.w)}x${Math.round(box0.h)} | sc ${sc.toFixed(3)} | user ${user ? "yes" : "no"} | loading ${loading ? "yes" : "no"} | q ${state.status}${state.error ? " | " + state.error.message : ""} | (اضغط للرجوع)`}
         </Text>
       </Pressable>
       <View style={{ width: W * sc, height: H * sc }}>
@@ -234,9 +236,9 @@ export default function LuckyWheelScreen() {
           <Image source={A.flowerR} style={box(L.flowerR)} resizeMode="contain" />
 
           {/* العجلة: القطاعات تدور، الإطار والمؤشر والمركز ثابتة */}
-          <Animated.Image source={A.sectors} resizeMode="contain" style={{ position: "absolute", left: WHEEL_CX - WHEEL_SIZE / 2, top: WHEEL_CY - WHEEL_SIZE / 2, width: WHEEL_SIZE, height: WHEEL_SIZE, transform: [{ rotate }] }} />
-          <Image source={A.frame} resizeMode="contain" style={{ position: "absolute", left: WHEEL_CX - WHEEL_SIZE / 2, top: WHEEL_CY - WHEEL_SIZE / 2, width: WHEEL_SIZE, height: WHEEL_SIZE }} />
-          <Image source={A.hub} resizeMode="contain" style={{ position: "absolute", left: WHEEL_CX - HUB / 2, top: WHEEL_CY - HUB / 2, width: HUB, height: HUB }} />
+          <Animated.Image source={A.sectors} resizeMode="contain" style={{ position: "absolute", left: (WHEEL_CX - WHEEL_SIZE / 2) * sc, top: (WHEEL_CY - WHEEL_SIZE / 2) * sc, width: WHEEL_SIZE * sc, height: WHEEL_SIZE * sc, transform: [{ rotate }] }} />
+          <Image source={A.frame} resizeMode="contain" style={{ position: "absolute", left: (WHEEL_CX - WHEEL_SIZE / 2) * sc, top: (WHEEL_CY - WHEEL_SIZE / 2) * sc, width: WHEEL_SIZE * sc, height: WHEEL_SIZE * sc }} />
+          <Image source={A.hub} resizeMode="contain" style={{ position: "absolute", left: (WHEEL_CX - HUB / 2) * sc, top: (WHEEL_CY - HUB / 2) * sc, width: HUB * sc, height: HUB * sc }} />
           <Animated.Image source={A.pointer} resizeMode="contain" style={[box(L.pointer), { transform: [{ rotate: kick }] }]} />
 
           {/* العنوان وزر الإغلاق */}
@@ -250,7 +252,7 @@ export default function LuckyWheelScreen() {
             <View style={s.prizeInner}>
               {PRIZE_ROWS.map((r) => (
                 <View key={r.key} style={s.prizeRow}>
-                  <View style={s.prizeIconBox}><Image source={PRIZE_IMG[r.key]} style={{ height: 74, width: 74 * PRIZE_AR[r.key] > 96 ? 96 : 74 * PRIZE_AR[r.key] }} resizeMode="contain" /></View>
+                  <View style={s.prizeIconBox}><Image source={PRIZE_IMG[r.key]} style={{ height: 74 * sc, width: Math.min(96, 74 * PRIZE_AR[r.key]) * sc }} resizeMode="contain" /></View>
                   <View style={s.prizeText}>
                     <Text style={s.prizeName}>{r.name}</Text>
                     <Text style={s.prizeDetail}>{r.detail}</Text>
@@ -265,7 +267,7 @@ export default function LuckyWheelScreen() {
           {/* لوحة الدورات */}
           <View style={s.counter}>
             <View style={s.counterTop}>
-              <Image source={A.ticket} style={{ width: 81, height: 68 }} resizeMode="contain" />
+              <Image source={A.ticket} style={{ width: 81 * sc, height: 68 * sc }} resizeMode="contain" />
               <Text style={s.counterLabel}>دوراتك المتاحة:</Text>
               <Text style={s.counterNum}>{spins}</Text>
             </View>
@@ -282,7 +284,7 @@ export default function LuckyWheelScreen() {
 
           {msg ? <View style={s.toast} pointerEvents="none"><Text style={s.toastText}>{msg}</Text></View> : null}
 
-          {win ? <WinOverlay prizeKey={win.prizeKey} quantity={win.quantity} onClose={closeWin} /> : null}
+          {win ? <WinOverlay prizeKey={win.prizeKey} quantity={win.quantity} onClose={closeWin} s={s} sc={sc} /> : null}
         </View>
       </View>
     </View>
@@ -290,7 +292,7 @@ export default function LuckyWheelScreen() {
 }
 
 /* ---------- نافذة الفوز ---------- */
-function WinOverlay({ prizeKey, quantity, onClose }: { prizeKey: PrizeKey; quantity: number; onClose: () => void }) {
+function WinOverlay({ prizeKey, quantity, onClose, s, sc }: { prizeKey: PrizeKey; quantity: number; onClose: () => void; s: any; sc: number }) {
   const pop = useRef(new Animated.Value(0)).current;
   const glow = useRef(new Animated.Value(0)).current;
   const parts = useMemo(() => Array.from({ length: 22 }, (_, i) => ({ x: 80 + Math.random() * 1150, d: 1800 + Math.random() * 1800, delay: Math.random() * 900, e: ["⭐", "✨", "🪙", "🎉"][i % 4], r: Math.random() * 360 })), []);
@@ -305,13 +307,13 @@ function WinOverlay({ prizeKey, quantity, onClose }: { prizeKey: PrizeKey; quant
   return (
     <View style={s.overlay}>
       {parts.map((p, i) => (
-        <Animated.Text key={i} pointerEvents="none" style={{ position: "absolute", left: p.x, top: 0, fontSize: 40, opacity: 0.95, transform: [{ translateY: falls[i].interpolate({ inputRange: [0, 1], outputRange: [-60, H + 40] }) }, { rotate: `${p.r}deg` }] }}>{p.e}</Animated.Text>
+        <Animated.Text key={i} pointerEvents="none" style={{ position: "absolute", left: p.x * sc, top: 0, fontSize: 40 * sc, opacity: 0.95, transform: [{ translateY: falls[i].interpolate({ inputRange: [0, 1], outputRange: [-60 * sc, (H + 40) * sc] }) }, { rotate: `${p.r}deg` }] }}>{p.e}</Animated.Text>
       ))}
       <Animated.View style={[s.winCard, { transform: [{ scale: pop.interpolate({ inputRange: [0, 1], outputRange: [0.4, 1] }) }], opacity: pop }]}>
         <Text style={s.winTitle}>🎉 مبروك! 🎉</Text>
         <View style={s.winIconWrap}>
           <Animated.View style={[s.rays, { transform: [{ rotate: spinGlow }] }]} />
-          <Image source={PRIZE_IMG[prizeKey]} style={{ height: 210, width: 210 * PRIZE_AR[prizeKey] > 260 ? 260 : 210 * PRIZE_AR[prizeKey] }} resizeMode="contain" />
+          <Image source={PRIZE_IMG[prizeKey]} style={{ height: 210 * sc, width: Math.min(260, 210 * PRIZE_AR[prizeKey]) * sc }} resizeMode="contain" />
         </View>
         <Text style={s.winName}>{t.name}</Text>
         <Text style={s.winAmount}>{t.amount}</Text>
@@ -323,7 +325,21 @@ function WinOverlay({ prizeKey, quantity, onClose }: { prizeKey: PrizeKey; quant
 }
 
 const WOOD = "#B25F18", WOOD_DARK = "#6E3509", CREAM = "#FFF1CD", ROW = "#F9E2AE", INK = "#5A2D0C";
-const s = StyleSheet.create({
+const LEN = new Set(["width", "height", "left", "top", "right", "bottom", "fontSize", "padding", "paddingTop", "paddingBottom", "paddingLeft", "paddingRight", "paddingHorizontal", "paddingVertical", "margin", "marginTop", "marginBottom", "marginVertical", "marginHorizontal", "borderRadius", "borderTopLeftRadius", "borderTopRightRadius", "gap", "minWidth", "minHeight", "maxWidth"]);
+const BORDER = new Set(["borderWidth"]);
+function scaleStyles(raw: Record<string, Record<string, any>>, sc: number): Record<string, any> {
+  const out: Record<string, any> = {};
+  for (const k of Object.keys(raw)) {
+    const o: Record<string, any> = {};
+    for (const p of Object.keys(raw[k])) {
+      const v = raw[k][p];
+      o[p] = typeof v === "number" ? (LEN.has(p) ? v * sc : BORDER.has(p) ? Math.max(1, v * sc) : v) : v;
+    }
+    out[k] = o;
+  }
+  return out;
+}
+const RAW: Record<string, Record<string, any>> = {
   root: { flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: "#3c7a2a", overflow: "hidden" },
   prizePanel: { position: "absolute", left: 782, top: 292, width: 505, height: 660, borderRadius: 30, backgroundColor: WOOD, borderWidth: 6, borderColor: WOOD_DARK, padding: 18, paddingTop: 54 },
   prizeInner: { flex: 1, borderRadius: 20, backgroundColor: CREAM, padding: 10, justifyContent: "space-between", borderWidth: 3, borderColor: "#E7B65E" },
@@ -353,4 +369,4 @@ const s = StyleSheet.create({
   winNote: { fontSize: 30, fontWeight: "800", color: "#7A5A33", marginBottom: 20, textAlign: "center" },
   winBtn: { minWidth: 360, paddingVertical: 16, borderRadius: 30, backgroundColor: "#3FAE2A", borderWidth: 5, borderColor: "#1F7A12", alignItems: "center" },
   winBtnText: { fontSize: 46, fontWeight: "900", color: "#fff" },
-});
+};
