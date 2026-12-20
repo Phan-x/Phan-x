@@ -169,23 +169,45 @@ export default function WalletScreen() {
     if (ok) u2c.mutate({ amount: String(u2cAmount), idempotencyKey: u2cKey.current });
   };
 
-  /* ---------- عملات -> USDT (الخادم يرفضها حتى يُفعَّل نظام الدفع الحقيقي) ---------- */
+  /* ---------- عملات -> USDT (خصم 5%) ---------- */
   const [c2uText, setC2uText] = useState("");
   const c2uKey = useRef(newKey());
   const c2u = trpc.wallet.convertCoinsToUsdt.useMutation({
-    onSuccess: async () => { await refresh(); c2uKey.current = newKey(); setC2uText(""); setModal(null); },
-    onError: (e) => notify("غير متاح", e.message),
+    onSuccess: async (r: any) => { await refresh(); c2uKey.current = newKey(); setC2uText(""); setModal(null); notify("تم التحويل", `أُضيف ${fmt(Number(r.usdt), 4)} USDT إلى رصيدك.`); },
+    onError: (e) => notify("تعذر التحويل", e.message),
   });
   const c2uCoins = Number(c2uText.replace(",", ".")) || 0;
   const c2uGross = c2uCoins / rate;
   const c2uFee = c2uGross * (feePct / 100);
   const c2uNet = c2uGross - c2uFee;
   const submitC2u = async () => {
-    if (!cfg?.cashout.enabled) return notify("غير متاح حالياً", cfg?.cashout.message ?? "هذه العملية غير مفعّلة.");
+    if (cfg && !cfg.cashout.enabled) return notify("غير متاح حالياً", cfg.cashout.message);
     if (c2u.isPending) return;
     if (c2uCoins <= 0 || c2uCoins > coins) return notify("تحقق من المبلغ", c2uCoins > coins ? "رصيد العملات غير كافٍ." : "أدخل عدد العملات.");
     const ok = await confirmAsync("تأكيد التحويل", `تحويل ${fmt(c2uCoins)} عملة\nقبل الخصم: ${fmt(c2uGross, 4)} USDT\nالخصم ${feePct}%: ${fmt(c2uFee, 4)} USDT\nالصافي: ${fmt(c2uNet, 4)} USDT`);
     if (ok) c2u.mutate({ amount: String(c2uCoins), idempotencyKey: c2uKey.current });
+  };
+
+  /* ---------- السحب (يُحجز الرصيد فوراً؛ الإدارة تنفّذ الإرسال وتعتمد الطلب) ---------- */
+  const wNets: any[] = cfg?.withdrawNetworks ?? [];
+  const [wNetCode, setWNetCode] = useState<string | null>(null);
+  const wNet = wNets.find((n) => n.code === wNetCode) ?? wNets[0];
+  const [wAmount, setWAmount] = useState("");
+  const [wAddr, setWAddr] = useState("");
+  const wd = trpc.wallet.createWithdrawal.useMutation({
+    onSuccess: async () => { await refresh(); setWAmount(""); setWAddr(""); setModal(null); notify("تم تسجيل طلب السحب", "خُصم المبلغ من رصيدك وحالته «قيد الانتظار». سيُرسَل إلى عنوانك بعد مراجعة الإدارة. إذا رُفض الطلب يُعاد المبلغ إلى رصيدك."); },
+    onError: (e) => notify("تعذر السحب", e.message),
+  });
+  const wNum = Number(wAmount.replace(",", ".")) || 0;
+  const wMin = cfg?.minWithdrawUsdt ?? 5;
+  const submitWithdraw = async () => {
+    if (!wNet || wd.isPending) return;
+    if (cfg && !cfg.cashout.enabled) return notify("غير متاح حالياً", cfg.cashout.message);
+    if (wNum < wMin) return notify("تحقق من المبلغ", `الحد الأدنى للسحب ${wMin} USDT.`);
+    if (wNum > usdt) return notify("تحقق من المبلغ", "رصيد USDT غير كافٍ.");
+    if (wAddr.trim().length < 20) return notify("تحقق من العنوان", "أدخل عنوان المحفظة كاملاً.");
+    const ok = await confirmAsync("تأكيد طلب السحب", `المبلغ: ${fmt(wNum, 8)} USDT\nالشبكة: ${wNet.name}\nالعنوان: ${wAddr.trim()}\n\nتأكد من صحة العنوان والشبكة: التحويل الخاطئ لا يمكن استرجاعه.`);
+    if (ok) wd.mutate({ currency: "USDT", amount: wNum, network: wNet.code, address: wAddr.trim() });
   };
 
   /* ---------- الإيداع (يُسجَّل قيد الانتظار؛ الرصيد يُضاف بعد تحقق الإدارة) ---------- */
@@ -272,8 +294,17 @@ export default function WalletScreen() {
 
       {/* ===== نافذة السحب ===== */}
       <Sheet visible={modal === "withdraw"} title="السحب" onClose={() => setModal(null)}>
-        <View style={s.notice}><Text style={[s.noticeText, rtl]}>{cfg?.cashout.message ?? "جارٍ التحميل..."}</Text></View>
-        <Text style={[s.hint, rtl]}>لن يظهر نموذج السحب قبل ربط نظام إرسال حقيقي على السلسلة؛ لا يُنفَّذ أي سحب وهمي ولا يُخصم أي رصيد.</Text>
+        <Text style={[s.hint, rtl]}>رصيدك: {fmt(usdt, 4)} USDT · الحد الأدنى للسحب {wMin} USDT</Text>
+        <Text style={[s.fieldLabel, rtl]}>اختر الشبكة</Text>
+        <View style={s.chips}>{wNets.map((n) => (
+          <Pressable key={n.code} onPress={() => setWNetCode(n.code)} style={[s.chip, wNet?.code === n.code && s.chipOn]}><Text style={[s.chipText, wNet?.code === n.code && { color: "#fff" }]}>{n.name}</Text></Pressable>
+        ))}</View>
+        <Field label="المبلغ (USDT)" value={wAmount} onChangeText={setWAmount} keyboardType="decimal-pad" placeholder="0.00" />
+        <Field label="عنوان محفظتك" value={wAddr} onChangeText={setWAddr} autoCapitalize="none" autoCorrect={false} placeholder="الصق عنوان المحفظة" />
+        <Text style={[s.hint, rtl]}>يُخصم المبلغ من رصيدك فور إرسال الطلب ويبقى «قيد الانتظار» حتى تراجعه الإدارة وتُرسل المبلغ. إذا رُفض يُعاد إلى رصيدك. تأكد من أن العنوان يطابق الشبكة المختارة.</Text>
+        <Pressable onPress={submitWithdraw} disabled={wd.isPending} style={({ pressed }) => [s.submit, { backgroundColor: C.green, borderColor: C.greenDark }, wd.isPending && { opacity: 0.6 }, pressed && { opacity: 0.85 }]}>
+          <Text style={s.submitText}>{wd.isPending ? "جارٍ الإرسال..." : "إرسال طلب السحب"}</Text>
+        </Pressable>
       </Sheet>
 
       {/* ===== نافذة الإيداع ===== */}
@@ -329,7 +360,7 @@ export default function WalletScreen() {
 
       {/* ===== نافذة عملات -> USDT ===== */}
       <Sheet visible={modal === "coin2usdt"} title="تحويل عملات المزرعة إلى USDT" onClose={() => setModal(null)}>
-        {!cfg?.cashout.enabled ? <View style={s.notice}><Text style={[s.noticeText, rtl]}>{cfg?.cashout.message}</Text></View> : null}
+        {cfg && !cfg.cashout.enabled ? <View style={s.notice}><Text style={[s.noticeText, rtl]}>{cfg.cashout.message}</Text></View> : null}
         <Text style={[s.hint, rtl]}>رصيدك: {fmt(coins)} عملة</Text>
         <Field label="عدد عملات المزرعة" value={c2uText} onChangeText={setC2uText} keyboardType="decimal-pad" placeholder="1000" />
         <View style={s.summary}>
@@ -338,8 +369,8 @@ export default function WalletScreen() {
           <Row k={`خصم ${feePct}%`} v={`- ${fmt(c2uFee, 4)} USDT`} />
           <Row k="الصافي بعد الخصم" v={`${fmt(c2uNet, 4)} USDT`} strong />
         </View>
-        <Pressable onPress={submitC2u} style={({ pressed }) => [s.submit, { backgroundColor: C.green, borderColor: C.greenDark }, !cfg?.cashout.enabled && { opacity: 0.55 }, pressed && { opacity: 0.85 }]}>
-          <Text style={s.submitText}>تحويل الآن</Text>
+        <Pressable onPress={submitC2u} disabled={c2u.isPending} style={({ pressed }) => [s.submit, { backgroundColor: C.green, borderColor: C.greenDark }, ((cfg && !cfg.cashout.enabled) || c2u.isPending) && { opacity: 0.55 }, pressed && { opacity: 0.85 }]}>
+          <Text style={s.submitText}>{c2u.isPending ? "جارٍ التحويل..." : "تحويل الآن"}</Text>
         </Pressable>
       </Sheet>
     </View>
