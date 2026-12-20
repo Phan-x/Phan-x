@@ -47,11 +47,8 @@ export async function spinWheel(userId: number, requestId: string) {
   try {
     return await spinWheelInner(userId, requestId);
   } catch (e) {
-    if (e instanceof TRPCError) throw e;
-    const msg = e instanceof Error ? e.message : String(e);
-    console.error("[wheel] spin failed:", e);
-    // مؤقتاً للتشخيص: نُظهر سبب الفشل بدل الرسالة العامة (يُحذف بعد الاستقرار)
-    throw new TRPCError({ code: "CONFLICT", message: `تعذر الدوران (تشخيص): ${msg.slice(0, 160)}` });
+    if (!(e instanceof TRPCError)) console.error("[wheel] spin failed:", e); // التفاصيل في سجل الخادم فقط
+    throw e;
   }
 }
 
