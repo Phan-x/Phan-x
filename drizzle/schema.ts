@@ -537,3 +537,49 @@ export const farmProductions = pgTable(
   },
   (table) => ({ userIdx: index("farm_productions_user_idx").on(table.userId), pendingIdx: index("farm_productions_pending_idx").on(table.animalId, table.collectedAt), pendingAnimalUnique: uniqueIndex("farm_one_pending_product_per_animal").on(table.animalId).where(sql`${table.collectedAt} IS NULL`) }),
 );
+
+/* =========================
+   LUCKY WHEEL (عجلة الحظ)
+   الجداول تُنشأ أيضاً تلقائياً عبر ensureWheelSchema في server/wheel-core.ts
+========================= */
+
+export const wheelSpinBalances = pgTable("wheel_spin_balances", {
+  userId: integer("userId").primaryKey(),
+  spins: integer("spins").default(0).notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().notNull(),
+});
+
+// كل دورة مجانية مُنحت: إحالة (sourceRef = معرّف الصديق) أو صندوق هدية (sourceRef = معرّف الدوران).
+// الفهرس الفريد على (source, sourceRef) يضمن دورة واحدة فقط لكل صديق.
+export const wheelSpinGrants = pgTable(
+  "wheel_spin_grants",
+  {
+    id: serial("id").primaryKey(),
+    userId: integer("userId").notNull(),
+    source: varchar("source", { length: 24 }).notNull(),
+    sourceRef: varchar("sourceRef", { length: 64 }).notNull(),
+    spins: integer("spins").default(1).notNull(),
+    createdAt: timestamp("createdAt").defaultNow().notNull(),
+  },
+  (t) => ({
+    sourceUnique: uniqueIndex("wheel_grants_source_unique").on(t.source, t.sourceRef),
+    userIdx: index("wheel_grants_user_idx").on(t.userId, t.createdAt),
+  }),
+);
+
+export const wheelSpins = pgTable(
+  "wheel_spins",
+  {
+    id: serial("id").primaryKey(),
+    userId: integer("userId").notNull(),
+    requestId: varchar("requestId", { length: 64 }).notNull(),
+    prizeKey: varchar("prizeKey", { length: 24 }).notNull(),
+    quantity: integer("quantity").notNull(),
+    createdAt: timestamp("createdAt").defaultNow().notNull(),
+    seenAt: timestamp("seenAt"),
+  },
+  (t) => ({
+    requestUnique: uniqueIndex("wheel_spins_request_unique").on(t.userId, t.requestId),
+    userIdx: index("wheel_spins_user_idx").on(t.userId, t.createdAt),
+  }),
+);
