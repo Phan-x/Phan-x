@@ -256,7 +256,7 @@ export default function FarmScreen() {
               <>
                 {/* الشريط العلوي: عملات، كاش، نقاط المتجر */}
                 <Pill {...G} x0={540} x1={700} value="" /><At {...G} src={IMG.coin} x={499} y={11} w={82} h={85} /><Num {...G} cx={622} value={fmt(coins)} />
-                <Plus {...G} src={IMG.plus} x={673} onPress={() => router.push("/receive")} />
+                <Plus {...G} src={IMG.plus} x={673} onPress={() => router.push({ pathname: "/(tabs)/assets", params: { deposit: "1" } } as never)} />
                 <Pill {...G} x0={800} x1={949} value="" /><At {...G} src={IMG.cash} x={746} y={14} w={90} h={84} /><Num {...G} cx={879} value={String(pending.length)} />
                 <Plus {...G} src={IMG.plus2} x={922} onPress={() => router.push("/(tabs)/storage")} />
                 <Pill {...G} x0={1060} x1={1217} value="" /><At {...G} src={IMG.token} x={1020} y={12} w={84} h={82} /><Num {...G} cx={1143} value={String(animals.length)} />
@@ -319,7 +319,7 @@ export default function FarmScreen() {
         onCat={(c) => setOpenCat(c)}
         onClose={() => setOpenCat(null)}
         onStore={() => { setOpenCat(null); router.push("/(tabs)/store"); }}
-        onTopUp={() => { setOpenCat(null); router.push("/receive"); }}
+        onTopUp={() => { setOpenCat(null); router.push({ pathname: "/(tabs)/assets", params: { deposit: "1" } } as never); }}
       />
 
       {/* ===== نافذة المهام ===== */}
