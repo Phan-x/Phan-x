@@ -44,6 +44,18 @@ export async function getWheelState(userId: number) {
 }
 
 export async function spinWheel(userId: number, requestId: string) {
+  try {
+    return await spinWheelInner(userId, requestId);
+  } catch (e) {
+    if (e instanceof TRPCError) throw e;
+    const msg = e instanceof Error ? e.message : String(e);
+    console.error("[wheel] spin failed:", e);
+    // مؤقتاً للتشخيص: نُظهر سبب الفشل بدل الرسالة العامة (يُحذف بعد الاستقرار)
+    throw new TRPCError({ code: "CONFLICT", message: `تعذر الدوران (تشخيص): ${msg.slice(0, 160)}` });
+  }
+}
+
+async function spinWheelInner(userId: number, requestId: string) {
   const db: any = await getDbOrThrow();
   await ensureWheelSchema(db);
   await ensureFarmTables(db);
@@ -60,14 +72,13 @@ export async function spinWheel(userId: number, requestId: string) {
     }
 
     const debited = rowsOf(await tx.execute(sql`UPDATE wheel_spin_balances SET spins = spins - 1, "updatedAt" = NOW() WHERE "userId" = ${userId} AND spins >= 1 RETURNING spins`));
-    if (!debited.length) return bad("لا توجد دورات متاحة. ادعُ صديقاً ليكمل أول شحن له لتحصل على دورة مجانية.");
+    if (!debited.length) return bad("لا توجد دورات متاحة. ادعُ صديقاً ليشتري أول حيوان في المزرعة لتحصل على دورة مجانية.");
 
     const key = pickWheelPrize();
     const quantity = wheelPrizeQuantity(key);
     const meta = prizeMeta(key)!;
-    const now = new Date();
 
-    const spinRow = rowsOf(await tx.execute(sql`INSERT INTO wheel_spins ("userId", "requestId", "prizeKey", quantity, "createdAt") VALUES (${userId}, ${requestId}, ${key}, ${quantity}, ${now}) RETURNING *`))[0];
+    const spinRow = rowsOf(await tx.execute(sql`INSERT INTO wheel_spins ("userId", "requestId", "prizeKey", quantity, "createdAt") VALUES (${userId}, ${requestId}, ${key}, ${quantity}, NOW()) RETURNING *`))[0];
 
     if (key === "coins") {
       // رصيد عملات المزرعة مباشرة + سجل معاملة
@@ -80,7 +91,7 @@ export async function spinWheel(userId: number, requestId: string) {
       await addSpins(tx, userId, 1);
     } else {
       // المنتجات تظهر في «المخزن» من farm_productions (صف مجموع = وحدة واحدة). animalId=0: ليست من حيوان.
-      await tx.execute(sql`INSERT INTO farm_productions ("userId", "animalId", "productType", "productName", amount, "producedAt", "collectedAt") VALUES (${userId}, 0, ${key}, ${meta.productName!}, 0, ${now}, ${now})`);
+      await tx.execute(sql`INSERT INTO farm_productions ("userId", "animalId", "productType", "productName", amount, "producedAt", "collectedAt") VALUES (${userId}, 0, ${key}, ${meta.productName!}, 0, NOW(), NOW())`);
     }
 
     const b = rowsOf(await tx.execute(sql`SELECT spins FROM wheel_spin_balances WHERE "userId" = ${userId}`))[0];
