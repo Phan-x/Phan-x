@@ -275,8 +275,8 @@ export default function FarmStore() {
             <Text style={s.levelNum}>{level}</Text>
           </View>
         </View>
-        <HudPill narrow={narrow} width={pillW} icon={IMG.coin} value={short(wallet)} onPlus={() => router.push("/receive")} />
-        <HudPill narrow={narrow} width={pillW} icon={IMG.usdt} value={short(usdt)} onPlus={() => router.push("/receive")} />
+        <HudPill narrow={narrow} width={pillW} icon={IMG.coin} value={short(wallet)} onPlus={() => router.push({ pathname: "/(tabs)/assets", params: { deposit: "1" } } as never)} />
+        <HudPill narrow={narrow} width={pillW} icon={IMG.usdt} value={short(usdt)} onPlus={() => router.push({ pathname: "/(tabs)/assets", params: { deposit: "1" } } as never)} />
         <View style={{ flex: 1 }} />
         {showMenuBtns ? <>
         <Pressable onPress={() => router.push("/notifications")} style={({ pressed }) => [s.hudBtn, pressed && { transform: [{ scale: 0.94 }] }]} accessibilityLabel="الإشعارات"><Image source={IMG.mail} resizeMode="contain" style={s.hudImg} /></Pressable>
@@ -397,7 +397,7 @@ export default function FarmStore() {
         <View style={[s.footer, { borderRadius: Math.max(12, 24 * k), marginLeft: wide ? Math.round(150 * k) + 8 : 8 }]}>
           <Image source={IMG.usdt} resizeMode="contain" style={{ width: fs(70, 26), height: fs(70, 26) }} />
           <Text style={[s.footerText, { fontSize: fs(30, 11.5) }]} numberOfLines={2}>{`تُشحن عملات المزرعة بإيداع ${ltr("USDT")}: كل ${ltr(`1 USDT = ${COINS_PER_USDT}`)} عملة`}</Text>
-          <Pressable onPress={() => router.push("/receive")} style={({ pressed }) => [s.footerBtn, { paddingHorizontal: fs(36, 14), paddingVertical: fs(10, 5) }, pressed && { transform: [{ scale: 0.96 }] }]}>
+          <Pressable onPress={() => router.push({ pathname: "/(tabs)/assets", params: { deposit: "1" } } as never)} style={({ pressed }) => [s.footerBtn, { paddingHorizontal: fs(36, 14), paddingVertical: fs(10, 5) }, pressed && { transform: [{ scale: 0.96 }] }]}>
             <Text style={[s.buyText, { fontSize: fs(28, 13) }]}>شحن</Text>
           </Pressable>
         </View>
