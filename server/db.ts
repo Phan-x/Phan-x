@@ -36,7 +36,7 @@ import {
 
 import { ENV } from "./_core/env";
 import { TRADE_DAILY_RATE } from "../constants/cwaax";
-import { ensureWheelSchema, grantReferralSpinOnFirstDeposit } from "./wheel-core";
+import { ensureWheelSchema, grantReferralSpinOnFirstAnimal } from "./wheel-core";
 
 let _db: ReturnType<typeof drizzle> | null = null;
 let _databaseUrl = "";
@@ -2254,9 +2254,6 @@ export async function approveDeposit(
     );
   }
 
-  // جداول عجلة الحظ خارج معاملة الاعتماد (فشلها لا يمنع اعتماد الإيداع)
-  await ensureWheelSchema(db).catch((e) => console.error("[wheel] schema:", e instanceof Error ? e.message : e));
-
   return withDbRetry(() => db.transaction(
     async (tx) => {
       const request =
@@ -2422,9 +2419,6 @@ export async function approveDeposit(
                 request.amount,
             }),
         });
-
-      // عجلة الحظ: أول إيداع معتمد لصديق مدعو = دورة مجانية واحدة لصاحب رابط الدعوة (لا تُفشل الاعتماد عند الخطأ)
-      await grantReferralSpinOnFirstDeposit(tx, { id: request.id, userId: request.userId });
 
       return {
         changed: true,
@@ -2922,6 +2916,7 @@ export async function buyFarmAnimal(userId: number, catalogId: number) {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
   await ensureFarmSchema(db);
+  await ensureWheelSchema(db).catch((e) => console.error("[wheel] schema:", e instanceof Error ? e.message : e));
   return db.transaction(async (tx) => {
     const item = (await tx.select().from(farmAnimalCatalog).where(and(eq(farmAnimalCatalog.id, catalogId), eq(farmAnimalCatalog.active, true))).limit(1))[0];
     if (!item) throw new TRPCError({ code: "BAD_REQUEST", message: "هذا الحيوان غير متاح للشراء" });
@@ -2930,6 +2925,8 @@ export async function buyFarmAnimal(userId: number, catalogId: number) {
     const now = new Date();
     const animal = (await tx.insert(farmAnimals).values({ userId, catalogId: item.id, animalKey: item.animalKey, animalType: item.animalType, displayName: item.displayName, productType: item.productType, productName: item.productName, purchasePrice: item.price, dailyRate: item.dailyRate, purchasedAt: now, nextProductionAt: new Date(now.getTime() + FARM_CYCLE_MS) }).returning())[0];
     await tx.insert(transactions).values({ transactionId: `FBUY-${randomUUID().replace(/-/g, "")}`, userId, type: "farm_purchase", amount: item.price, currency: FARM_CURRENCY, status: "completed" });
+    // عجلة الحظ: أول حيوان يشتريه صديق مدعو = دورة مجانية لصاحب رابط الدعوة (لا تُفشل الشراء عند الخطأ)
+    await grantReferralSpinOnFirstAnimal(tx, { userId, animalId: animal.id });
     return { success: true, animal };
   });
 }
