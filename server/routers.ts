@@ -158,13 +158,14 @@ export const appRouter = router({
     convertUsdtToCoins: protectedProcedure
       .input(z.object({ amount: z.string().regex(/^\d{1,12}(\.\d{1,8})?$/), idempotencyKey: z.string().min(16).max(64).regex(/^[A-Za-z0-9_-]+$/) }))
       .mutation(({ ctx, input }) => wallet.convertUsdtToCoins(ctx.user.id, input.amount, input.idempotencyKey)),
-    // عملات المزرعة -> USDT والسحب: يرفضهما الخادم برسالة واضحة ما دام نظام الدفع الحقيقي غير مفعّل (لا تنفيذ وهمي، ولا خصم رصيد).
+    // عملات المزرعة -> USDT (خصم 5%): داخلي وذري ومحمي من التكرار بمفتاح idempotencyKey.
     convertCoinsToUsdt: protectedProcedure
       .input(z.object({ amount: z.string().regex(/^\d{1,12}(\.\d{1,8})?$/), idempotencyKey: z.string().min(16).max(64).regex(/^[A-Za-z0-9_-]+$/) }))
-      .mutation(() => { throw new TRPCError({ code: "PRECONDITION_FAILED", message: wallet.WALLET_CASHOUT.message }); }),
+      .mutation(({ ctx, input }) => wallet.convertCoinsToUsdt(ctx.user.id, input.amount, input.idempotencyKey)),
+    // سحب USDT: يُحجز الرصيد فوراً ويُسجَّل «قيد الانتظار» حتى تعتمده الإدارة بعد الإرسال الفعلي.
     createWithdrawal: protectedProcedure
       .input(z.object({ currency: z.literal("USDT"), amount: z.number().positive().finite(), network: z.string().min(2).max(32), address: z.string().trim().min(20).max(128) }))
-      .mutation(() => { throw new TRPCError({ code: "PRECONDITION_FAILED", message: wallet.WALLET_CASHOUT.message }); }),
+      .mutation(({ ctx, input }) => wallet.createWithdrawal({ userId: ctx.user.id, amount: input.amount, network: input.network, address: input.address })),
     referralStats: protectedProcedure.query(({ ctx }) => db.getReferralStats(ctx.user.id)),
   }),
   admin: router({
