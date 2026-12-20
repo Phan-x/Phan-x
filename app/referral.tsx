@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Image, Platform, Pressable, ScrollView, Share, Text, View, useWindowDimensions } from "react-native";
+import { Image, Platform, Pressable, ScrollView, Share, Text as RNText, View, useWindowDimensions } from "react-native";
 import { useRouter } from "expo-router";
 import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/hooks/use-auth";
@@ -11,6 +11,8 @@ import { scaleStyles } from "@/lib/scale-styles";
  * العمولات تُحتسب في الخادم فقط عند اعتماد الإدارة للإيداع (db.approveDeposit → creditReferralChain).
  * التصميم يُرسم بإحداثيات 1199×1312 ويُكبَّر/يُصغَّر بضرب المقاسات (بدون transform).
  */
+// نص لا يتأثر بحجم خط النظام (يسبب التداخل) ويتقلص تلقائياً بدل أن يخرج من مكانه
+const Text = (p: any) => <RNText allowFontScaling={false} {...p} />;
 const W = 1199, H = 1312;
 const A = {
   farmer: require("../assets/referral/farmer.png"), cow: require("../assets/referral/cow.png"), title: require("../assets/referral/title_board.png"),
@@ -38,10 +40,9 @@ const TIERS = [
   { level: 3, rate: "2.5%", desc: "من إيداعات\nالدائرة الثالثة", card: { left: 20, width: 385 } },
 ] as const;
 const STEPS = [
-  "شارك رابط دعوتك مع أصدقائك",
-  "يسجّل صديقك من خلال الرابط",
-  "يودع صديقك إيداعاً ناجحاً تؤكده الإدارة",
-  "تحصل على العمولة حسب مستوى الإحالة",
+  "شارك رابط الدعوة مع أصدقائك",
+  "يسجّل صديقك ويودع إيداعاً تؤكده الإدارة",
+  "تحصل على عمولة حسب المستوى",
 ];
 
 const fmt = (v: unknown, max = 4) => {
@@ -62,7 +63,7 @@ export default function ReferralScreen() {
   const webW = Platform.OS === "web" && typeof window !== "undefined" ? window.innerWidth : 0;
   const width = dims.width || webW || 360;
   const sc = Math.max(0.2, Math.min(width / W, 1));
-  const s = useMemo(() => scaleStyles(RAW, sc, 11), [sc]);
+  const s = useMemo(() => scaleStyles(RAW, sc, 7), [sc]);
   const px = (k: string) => { const b = L[k]; return { position: "absolute" as const, left: b[0] * sc, top: b[1] * sc, width: b[2] * sc, height: b[3] * sc }; };
 
   const stats = trpc.wallet.referralStats.useQuery(undefined, { enabled: !!user, refetchOnWindowFocus: true, refetchInterval: 30000 });
@@ -120,9 +121,9 @@ export default function ReferralScreen() {
 
         {/* لوحة الرابط */}
         <View style={s.linkPanel}>
-          <Text style={s.linkTitle}>رابط الدعوة الخاص بك</Text>
+          <Text style={s.linkTitle} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>رابط الدعوة الخاص بك</Text>
           <View style={s.linkBox}>
-            {stats.isLoading ? <Text style={s.linkText}>…</Text> : link ? <Text style={s.linkText} selectable numberOfLines={1}>{link}</Text> : <Text style={s.linkText}>{code ? `كود الدعوة: ${code}` : "—"}</Text>}
+            {stats.isLoading ? <Text style={s.linkText}>…</Text> : link ? <Text style={s.linkText} selectable numberOfLines={1} ellipsizeMode="middle" adjustsFontSizeToFit minimumFontScale={0.6}>{link}</Text> : <Text style={s.linkText}>{code ? `كود الدعوة: ${code}` : "—"}</Text>}
           </View>
         </View>
         <Image source={A.linkIcon} style={px("linkIcon")} resizeMode="contain" />
@@ -138,14 +139,13 @@ export default function ReferralScreen() {
             <View style={[s.card, { left: t.card.left * sc, width: t.card.width * sc }]}>
               <View style={s.cardInner} />
             </View>
-            <Image source={A.coins[t.level]} style={{ position: "absolute", left: (t.card.left + 4) * sc, top: 766 * sc, width: 92 * sc, height: 142 * sc }} resizeMode="contain" />
+            <Image source={A.coins[t.level]} style={{ position: "absolute", left: (t.card.left + 4) * sc, top: 748 * sc, width: 92 * sc, height: 142 * sc }} resizeMode="contain" />
             <Image source={A.rib[t.level]} style={px(`rib${t.level}`)} resizeMode="contain" />
             <Image source={A.pill[t.level]} style={px(`pill${t.level}`)} resizeMode="contain" />
-            <Text style={[s.cardDesc, { left: (t.card.left + 20) * sc, width: (t.card.width - 40) * sc }]}>{t.desc}</Text>
-            <Text style={[s.cardEarn, { left: (t.card.left + 20) * sc, width: (t.card.width - 40) * sc }]}>الأرباح: {fmt(earn[t.level - 1], 2)} USDT</Text>
-            <Image source={A.ppl[t.level]} style={{ position: "absolute", left: (t.card.left + t.card.width / 2 - (t.level === 3 ? 75 : t.level === 2 ? 60 : 40)) * sc, top: 752 * sc, width: (t.level === 3 ? 151 : t.level === 2 ? 120 : 79) * sc, height: (t.level === 1 ? 97 : 90) * sc }} resizeMode="contain" />
+            <Text style={[s.cardDesc, { left: (t.card.left + 20) * sc, width: (t.card.width - 40) * sc }]} numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.6}>{t.desc}</Text>
+            <Image source={A.ppl[t.level]} style={{ position: "absolute", left: (t.card.left + t.card.width / 2 - (t.level === 3 ? 75 : t.level === 2 ? 60 : 40)) * sc, top: 716 * sc, width: (t.level === 3 ? 151 : t.level === 2 ? 120 : 79) * sc, height: (t.level === 1 ? 97 : 90) * sc }} resizeMode="contain" />
             <View style={[s.countBox, { left: (t.card.left + 100) * sc, width: (t.card.width - 135) * sc }]}>
-              <Text style={s.countText}>{stats.isLoading ? "…" : `${counts[t.level - 1] ?? 0} شخص`}</Text>
+              <Text style={s.countText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{stats.isLoading ? "…" : `${counts[t.level - 1] ?? 0} شخص`}</Text>
             </View>
           </View>
         ))}
@@ -155,7 +155,7 @@ export default function ReferralScreen() {
           <View style={s.howInner}>
             {STEPS.map((txt, i) => (
               <View key={i} style={s.stepRow}>
-                <Text style={s.stepText}>{txt}</Text>
+                <Text style={s.stepText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{txt}</Text>
                 <View style={s.stepNum}><Text style={s.stepNumText}>{i + 1}</Text></View>
               </View>
             ))}
@@ -165,18 +165,14 @@ export default function ReferralScreen() {
 
         {/* إحصائياتك */}
         <View style={s.statsPanel}>
-          <Text style={s.statsTitle}>إحصائياتك</Text>
+          <Text style={s.statsTitle} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>إحصائياتك</Text>
           <View style={s.statsCols}>
             {[3, 2, 1].map((lv) => (
-              <View key={lv} style={s.statCol}>
-                <Text style={s.statLabel}>{lv === 1 ? "أرباح المستوى الأول" : lv === 2 ? "أرباح المستوى الثاني" : "أرباح المستوى الثالث"}</Text>
-                <Text style={s.statValue}>{fmt(earn[lv - 1], 2)} USDT</Text>
+              <View key={lv} style={[s.statCol, lv !== 3 && s.statDiv]}>
+                <Text style={s.statLabel} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{lv === 1 ? "أرباح المستوى الأول" : lv === 2 ? "أرباح المستوى الثاني" : "أرباح المستوى الثالث"}</Text>
+                <Text style={s.statValue} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{fmt(earn[lv - 1], 2)} USDT</Text>
               </View>
             ))}
-          </View>
-          <View style={s.statsTotals}>
-            <Text style={s.totalText}>إجمالي المدعوين: {d?.totalReferred ?? 0}</Text>
-            <Text style={s.totalText}>إجمالي الأرباح: {fmt(d?.totalEarned ?? 0, 2)} USDT</Text>
           </View>
         </View>
         <Image source={A.trophy} style={px("trophy")} resizeMode="contain" />
@@ -216,30 +212,28 @@ const RAW: Record<string, Record<string, any>> = {
   root: { flex: 1, backgroundColor: "#63B52E" },
   sky: { position: "absolute", left: 0, top: 0, width: W, height: 340, backgroundColor: "#8CCDF2" },
   grass: { position: "absolute", left: 0, top: 340, width: W, height: H - 340, backgroundColor: "#63B52E" },
-  linkPanel: { position: "absolute", left: 140, top: 296, width: 935, height: 146, borderRadius: 30, backgroundColor: CREAM, borderWidth: 7, borderColor: "#D99A2B" },
-  linkTitle: { position: "absolute", left: 0, right: 0, top: 8, textAlign: "center", fontSize: 38, fontWeight: "900", color: INK },
-  linkBox: { position: "absolute", left: 160, top: 62, width: 520, height: 56, borderRadius: 28, backgroundColor: "#F4E6C9", borderWidth: 3, borderColor: "#E2C98F", justifyContent: "center", paddingHorizontal: 18 },
-  linkText: { fontSize: 28, fontWeight: "800", color: "#222", textAlign: "center" },
-  card: { position: "absolute", top: 468, height: 448, borderRadius: 34, backgroundColor: WOOD, borderWidth: 6, borderColor: WOOD_D },
+  linkPanel: { position: "absolute", left: 140, top: 285, width: 935, height: 155, borderRadius: 30, backgroundColor: CREAM, borderWidth: 7, borderColor: "#D99A2B" },
+  linkTitle: { position: "absolute", left: 0, right: 0, top: 8, height: 46, lineHeight: 46, textAlign: "center", fontSize: 38, fontWeight: "900", color: INK },
+  linkBox: { position: "absolute", left: 160, top: 58, width: 500, height: 57, borderRadius: 28, backgroundColor: "#F4E6C9", borderWidth: 3, borderColor: "#E2C98F", justifyContent: "center", paddingHorizontal: 18 },
+  linkText: { fontSize: 28, lineHeight: 36, fontWeight: "800", color: "#222", textAlign: "center" },
+  card: { position: "absolute", top: 465, height: 430, borderRadius: 34, backgroundColor: WOOD, borderWidth: 6, borderColor: WOOD_D },
   cardInner: { position: "absolute", left: 14, right: 14, top: 12, bottom: 12, borderRadius: 24, backgroundColor: CREAM, borderWidth: 3, borderColor: "#E6BE70" },
-  cardDesc: { position: "absolute", top: 634, textAlign: "center", fontSize: 36, fontWeight: "900", color: INK },
-  cardEarn: { position: "absolute", top: 712, textAlign: "center", fontSize: 32, fontWeight: "900", color: "#1F7A12" },
-  countBox: { position: "absolute", top: 852, height: 52, borderRadius: 26, backgroundColor: "#FFF4D6", borderWidth: 3, borderColor: "#E6C98C", justifyContent: "center" },
-  countText: { textAlign: "center", fontSize: 34, fontWeight: "900", color: INK },
-  howPanel: { position: "absolute", left: 20, top: 935, width: 525, height: 215, borderRadius: 28, backgroundColor: WOOD, borderWidth: 6, borderColor: WOOD_D },
-  howInner: { position: "absolute", left: 12, right: 12, top: 10, bottom: 10, borderRadius: 20, backgroundColor: CREAM, paddingTop: 62, paddingHorizontal: 14, justifyContent: "flex-start" },
-  stepRow: { flexDirection: "row-reverse", alignItems: "center", height: 33, gap: 10 },
-  stepNum: { width: 30, height: 30, borderRadius: 15, backgroundColor: "#F28C1E", alignItems: "center", justifyContent: "center" },
-  stepNumText: { fontSize: 20, fontWeight: "900", color: "#fff" },
-  stepText: { flex: 1, textAlign: "right", fontSize: 24, fontWeight: "800", color: INK },
-  statsPanel: { position: "absolute", left: 565, top: 935, width: 615, height: 215, borderRadius: 30, backgroundColor: "#1F8F2B", borderWidth: 7, borderColor: "#F2C230" },
-  statsTitle: { position: "absolute", left: 0, right: 0, top: 8, textAlign: "center", fontSize: 46, fontWeight: "900", color: "#fff" },
-  statsCols: { position: "absolute", left: 10, right: 10, top: 76, flexDirection: "row-reverse", justifyContent: "space-around" },
-  statCol: { alignItems: "center", flex: 1 },
-  statLabel: { fontSize: 22, fontWeight: "800", color: "#E9FFD8", textAlign: "center" },
-  statValue: { fontSize: 30, fontWeight: "900", color: "#fff", textAlign: "center" },
-  statsTotals: { position: "absolute", left: 14, right: 14, bottom: 10, flexDirection: "row-reverse", justifyContent: "space-between", backgroundColor: "rgba(0,0,0,0.22)", borderRadius: 18, paddingHorizontal: 16, paddingVertical: 6 },
-  totalText: { fontSize: 26, fontWeight: "900", color: "#FFE680" },
+  cardDesc: { position: "absolute", top: 626, height: 76, lineHeight: 38, textAlign: "center", fontSize: 30, fontWeight: "900", color: INK },
+  countBox: { position: "absolute", top: 822, height: 48, borderRadius: 26, backgroundColor: "#FFF4D6", borderWidth: 3, borderColor: "#E6C98C", justifyContent: "center" },
+  countText: { textAlign: "center", fontSize: 32, lineHeight: 38, fontWeight: "900", color: INK },
+  howPanel: { position: "absolute", left: 20, top: 935, width: 525, height: 205, borderRadius: 28, backgroundColor: WOOD, borderWidth: 6, borderColor: WOOD_D },
+  howInner: { position: "absolute", left: 12, right: 12, top: 8, bottom: 8, borderRadius: 20, backgroundColor: CREAM, paddingTop: 56, paddingHorizontal: 14, justifyContent: "flex-start" },
+  stepRow: { direction: "ltr", flexDirection: "row", alignItems: "center", height: 40, gap: 12 },
+  stepNum: { width: 34, height: 34, borderRadius: 17, backgroundColor: "#F28C1E", alignItems: "center", justifyContent: "center" },
+  stepNumText: { fontSize: 22, lineHeight: 28, fontWeight: "900", color: "#fff" },
+  stepText: { flex: 1, textAlign: "right", fontSize: 23, lineHeight: 30, fontWeight: "800", color: INK },
+  statsPanel: { position: "absolute", left: 565, top: 925, width: 615, height: 215, borderRadius: 30, backgroundColor: "#1F8F2B", borderWidth: 7, borderColor: "#F2C230" },
+  statsTitle: { position: "absolute", left: 90, right: 130, top: 12, height: 56, lineHeight: 56, textAlign: "center", fontSize: 44, fontWeight: "900", color: "#fff" },
+  statsCols: { position: "absolute", left: 8, right: 8, top: 104, direction: "ltr", flexDirection: "row" },
+  statDiv: { borderLeftWidth: 2, borderColor: "rgba(255,255,255,0.28)" },
+  statCol: { alignItems: "center", flex: 1, paddingHorizontal: 4 },
+  statLabel: { fontSize: 21, lineHeight: 30, width: "100%", fontWeight: "800", color: "#E9FFD8", textAlign: "center" },
+  statValue: { fontSize: 31, lineHeight: 40, width: "100%", fontWeight: "900", color: "#fff", textAlign: "center" },
   toast: { position: "absolute", left: 60, width: 1079, top: 1100, alignItems: "center", zIndex: 40 },
   toastText: { backgroundColor: "rgba(35,18,4,0.94)", color: "#FFEFC2", fontSize: 32, fontWeight: "800", textAlign: "center", paddingHorizontal: 30, paddingVertical: 14, borderRadius: 20, overflow: "hidden" },
   history: { width: W - 40, borderRadius: 34, backgroundColor: WOOD, borderWidth: 6, borderColor: WOOD_D, padding: 18, marginTop: 6 },
