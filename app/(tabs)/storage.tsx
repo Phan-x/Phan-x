@@ -2,11 +2,10 @@
  * المخزن (إعادة تصميم كاملة بعناصر مقصوصة من التصميم المرجعي: assets/farm/storage).
  *
  * البيانات حقيقية فقط (farm.state) — لا توجد كميات تجريبية:
- *  - المنتجات المصنّعة: ما جمعه اللاعب فعلاً من الحظائر، مجمّعاً بحسب نوع المنتج؛ الكمية = عدد عمليات الجمع المكتملة.
- *    تتحدث تلقائياً (إعادة جلب كل 15 ثانية + عند التركيز + فور أي جمع من الحظيرة لأنها تُبطل farm.state).
- *  - المحاصيل / العناصر / الديكور / الأدوات: لا يوجد لها جدول ولا نقاط نهاية في الخادم بعد، فتعرض «قريباً» ولا تعرض أي رقم.
- *  - زر «استخدام»: لا توجد عملية استخدام للمنتجات في الخادم (الجمع يضيف قيمة الإنتاج إلى الرصيد مباشرة)،
- *    فلا يُعرض الزر حتى لا يكون وهمياً. يُضاف عند تعريف وظيفة الاستخدام في الخادم.
+ *  - المنتجات المصنّعة: ما جمعه اللاعب من الحيوانات ولم يبعه بعد (collectedAt موجود و soldAt فارغ).
+ *    الكمية = عدد القطع في المخزن. الجمع يضيف المنتج للمخزن فقط دون عملات؛ البيع يخصم من المخزن ويضيف العملات.
+ *    تتحدث تلقائياً (إعادة جلب كل 15 ثانية + عند التركيز + فور أي جمع/بيع لأنها تُبطل farm.state).
+ *  - المحاصيل / العناصر / الديكور / الأدوات: لا يوجد لها جدول ولا نقاط نهاية في الخادم بعد، فتعرض «قريباً».
  *
  * التمرير: الجذر ثابت (overflow hidden)، الشريط العلوي والعنوان والتبويبات وشريط الإجمالي خارج أي ScrollView،
  * وقائمة المنتجات ScrollView وحيد بارتفاع محدود. لا يوجد شريط تبويبات سفلي (مخفي في _layout).
@@ -94,8 +93,14 @@ export default function FarmStorage() {
   const insets = useSafeAreaInsets();
   useWebLock();
 
+  const utils = trpc.useUtils();
   const state = trpc.farm.state.useQuery(undefined, { enabled: !!user, refetchInterval: 15000, refetchOnWindowFocus: true });
   const balances = trpc.wallet.balances.useQuery(undefined, { enabled: !!user, refetchInterval: 30000 });
+  const sell = trpc.farm.sell.useMutation({
+    onSuccess: async (r: any) => {
+      await Promise.all([utils.farm.state.invalidate(), utils.wallet.balances.invalidate(), utils.wallet.transactions.invalidate()]);
+    },
+  });
 
   const [tab, setTab] = useState<TabKey>("products");
   const [box, setBox] = useState({ w: 800, h: 500 });
@@ -107,19 +112,30 @@ export default function FarmStorage() {
   const level = 1 + Math.floor(animals.length / 3);
   const progress = animals.length % 3;
 
-  const collected = useMemo(() => rows.filter((p) => p.collectedAt), [rows]);
+  // في المخزن: مجمّع ولم يُبع بعد
+  const inStorage = useMemo(() => rows.filter((p) => p.collectedAt && !p.soldAt), [rows]);
   const ready = useMemo(() => rows.filter((p) => !p.collectedAt), [rows]);
-  // المخزون الحقيقي: عدد ما جُمع من كل نوع منتج
+  // المخزون الحقيقي: عدد القطع غير المبيعة لكل نوع
   const stock = useMemo(() => {
     const m = new Map<string, { type: string; name: string; qty: number; value: number; ready: number }>();
     for (const p of rows) {
       const e = m.get(p.productType) ?? { type: p.productType, name: p.productName, qty: 0, value: 0, ready: 0 };
-      if (p.collectedAt) { e.qty += 1; e.value += Number(p.amount); } else e.ready += 1;
+      if (p.collectedAt && !p.soldAt) {
+        e.qty += 1;
+        e.value += Number(p.amount);
+      } else if (!p.collectedAt) {
+        e.ready += 1;
+      }
       m.set(p.productType, e);
     }
-    return [...m.values()].sort((a, b) => b.qty - a.qty || a.name.localeCompare(b.name));
+    return [...m.values()].filter((e) => e.qty > 0 || e.ready > 0).sort((a, b) => b.qty - a.qty || a.name.localeCompare(b.name));
   }, [rows]);
-  const total = collected.length;
+  const total = inStorage.length;
+
+  const doSell = (productType: string, quantity: number) => {
+    if (quantity < 1 || sell.isPending) return;
+    sell.mutate({ productType, quantity });
+  };
 
   /* ---- القياسات: التصميم المرجعي 1672×941 ---- */
   const wide = box.w >= 600;
@@ -228,7 +244,23 @@ export default function FarmStorage() {
                         <Text style={[s.cardName, { fontSize: cf(32, 13) }]} numberOfLines={1}>{it.name}</Text>
                         <View style={[s.circle, { width: art + cf(30, 10), height: art + cf(30, 10), borderRadius: art }]}><ProductArt type={it.type} size={art} /></View>
                         <View style={[s.qty, { borderRadius: cf(20, 10), paddingHorizontal: cf(24, 10) }]}><Text style={[s.qtyText, { fontSize: cf(32, 14) }]}>{fmt(it.qty, 0)}</Text></View>
-                        <Text style={[s.cardSub, { fontSize: cf(21, 10) }]} numberOfLines={1}>{it.ready > 0 ? `جاهز للجمع: ${it.ready}` : `القيمة المجموعة: ${fmt(it.value)} عملة`}</Text>
+                        <Text style={[s.cardSub, { fontSize: cf(21, 10) }]} numberOfLines={1}>
+                          {it.qty > 0 ? `قيمة المخزن: ${fmt(it.value)} عملة` : it.ready > 0 ? `جاهز للجمع: ${it.ready}` : ""}
+                        </Text>
+                        {it.qty > 0 ? (
+                          <Pressable
+                            onPress={() => doSell(it.type, it.qty)}
+                            disabled={sell.isPending}
+                            style={({ pressed }) => [
+                              s.sellBtn,
+                              { borderRadius: cf(16, 8), paddingVertical: cf(10, 6), opacity: sell.isPending ? 0.6 : pressed ? 0.85 : 1 },
+                            ]}
+                          >
+                            <Text style={[s.sellBtnText, { fontSize: cf(26, 12) }]}>
+                              {sell.isPending ? "جاري البيع..." : `بيع الكل (+${fmt(it.value)} عملة)`}
+                            </Text>
+                          </Pressable>
+                        ) : null}
                       </View>
                     ))}
                   </View>
@@ -244,7 +276,9 @@ export default function FarmStorage() {
                         </View>
                         <View style={{ alignItems: "flex-end" }}>
                           <Text style={[s.logVal, { fontSize: f(28, 12.5) }]}>{Number(p.amount).toFixed(2)}</Text>
-                          <Text style={[s.logStatus, { fontSize: f(22, 10) }, p.collectedAt ? null : { color: "#287B3B", fontWeight: "900" }]}>{p.collectedAt ? "تم الجمع" : "جاهز للجمع"}</Text>
+                          <Text style={[s.logStatus, { fontSize: f(22, 10) }, !p.collectedAt ? { color: "#287B3B", fontWeight: "900" } : p.soldAt ? { color: "#8A5530" } : null]}>
+                            {p.soldAt ? "تم البيع" : p.collectedAt ? "في المخزن" : "جاهز للجمع"}
+                          </Text>
                         </View>
                       </View>
                     ))}
@@ -323,6 +357,8 @@ const s = StyleSheet.create({
   qty: { backgroundColor: "rgba(92,55,25,0.22)", paddingVertical: 2, marginTop: -6 },
   qtyText: { fontWeight: "900", color: "#3F2C10" },
   cardSub: { fontWeight: "800", color: "#7A6A4A", textAlign: "center", ...rtl },
+  sellBtn: { backgroundColor: C.green, borderWidth: 2, borderColor: C.greenDark, paddingHorizontal: 10, marginTop: 4, alignSelf: "stretch", alignItems: "center" },
+  sellBtnText: { color: "#fff", fontWeight: "900", textAlign: "center", ...rtl },
 
   logTitle: { fontWeight: "900", color: "#5C3719", textAlign: "right", ...rtl },
   logRow: { flexDirection: "row", alignItems: "center", gap: 10, backgroundColor: "#FFF8E4", borderWidth: 2, borderColor: C.edge, paddingHorizontal: 12, paddingVertical: 8 },
