@@ -36,7 +36,7 @@ const WITHDRAW_TIME = "السحب متاح دائماً، ويستغرق تنف�
 
 // الأسئلة الثمانية المعروضة (بترتيب عمودين كما في التصميم)
 const MAIN: Faq[] = [
-  { q: "كيف أضيف رصيداً؟", keywords: ["إيداع", "ايداع", "أضيف رصيد", "اضيف رصيد", "شحن"], icon: require("../assets/support/wallet.png"), go: { label: "فتح صفحة الإيداع", route: "/receiveلغ إلى العنوان الظاهر. بعد إرسال الأموال يتم تحديث رصيدك تلقائياً، دون أي إجراء يدوي." },
+  { q: "كيف أضيف رصيداً؟", keywords: ["إيداع", "ايداع", "أضيف رصيد", "اضيف رصيد", "شحن"], icon: require("../assets/support/wallet.png"), go: { label: "فتح صفحة الإيداع", route: `${WALLET}?action=deposit` }, a: "افتح صفحة الإيداع، اختر الشبكة، ثم حوّل المبلغ إلى العنوان الظاهر. بعد إرسال الأموال يتم تحديث رصيدك تلقائياً." },
   { q: "كيف أسجل حساباً جديداً؟", keywords: ["حساب جديد", "تسجيل حساب"], icon: require("../assets/support/register.png"), a: "من شاشة تسجيل الدخول اضغط إنشاء حساب، ثم أدخل البيانات المطلوبة. إذا كنت مسجلاً حالياً فسجّل الخروج أولاً." },
   { q: "كيف أسحب رصيدي؟", keywords: ["أسحب", "اسحب"], icon: require("../assets/support/usdt.png"), go: wallet, a: "افتح المحفظة واضغط سحب، ثم اختر الشبكة وأدخل عنوان محفظتك والمبلغ وأكّد الطلب. " + WITHDRAW_TIME },
   { q: "كم تستغرق عملية السحب؟", keywords: ["مدة السحب", "تستغرق"], icon: require("../assets/support/clock.png"), go: wallet, a: WITHDRAW_TIME + " ويمكنك متابعة حالة الطلب من سجل العمليات في المحفظة." },
@@ -144,7 +144,7 @@ export default function SupportScreen() {
                 <Text style={[s.p, s.answer]}>{active?.a}</Text>
               </ScrollView>
               {active?.go ? (
-                <Pressable style={s.green} onPress={() => { const r = active.go!.route; setActive(null); router.push(r as never); }}>
+                <Pressable style={s.green} onPress={() => { const base = active.go!.route; const r = base.includes("?") ? `${base}&t=${Date.now()}` : base; setActive(null); router.push(r as never); }}>
                   <Text style={s.greenText}>{active.go.label}</Text>
                 </Pressable>
               ) : null}
