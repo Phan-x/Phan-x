@@ -4,7 +4,6 @@ import { useRouter } from "expo-router";
 import { ScreenContainer } from "@/components/screen-container";
 import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/hooks/use-auth";
-import { WalkingAnimal } from "@/components/walking-animal";
 import { AnimalArt, CoinIcon, ProductArt, WORLD } from "@/components/farm-art";
 import { PenScreen } from "@/components/pen-screen";
 
@@ -193,7 +192,7 @@ const ZOOM_MIN = 0.7;
 const ZOOM_MAX = 1.6;
 const ZOOM_STEP = 0.15;
 
-/** شارة مؤقت مطابقة للمرجع: حبة بيضاء لامعة + أيقونة دائرية + وقت + شريط أخضر */
+/** شارة مؤقت صغيرة — واحدة فقط لكل حظيرة/حقل */
 function TimerBadge({
   icon, time, progress, tone = "ok", scale = 1,
 }: { icon: string; time: string; progress: number; tone?: "ok" | "warn" | "danger" | "ready"; scale?: number }) {
@@ -201,25 +200,19 @@ function TimerBadge({
   const bg = tone === "danger" ? "#FFEBEE" : tone === "warn" ? "#FFF8E1" : tone === "ready" ? "#E8F5E9" : "#FFFFFF";
   return (
     <View style={{
-      flexDirection: "row", alignItems: "center", gap: 6 * scale,
+      flexDirection: "row", alignItems: "center", gap: 4 * scale,
       backgroundColor: bg,
-      borderRadius: 18 * scale,
-      paddingLeft: 6 * scale, paddingRight: 10 * scale, paddingVertical: 5 * scale,
-      borderWidth: 2.5, borderColor: "#FFFFFF",
-      shadowColor: "#1B5E20", shadowOpacity: 0.22, shadowRadius: 5, shadowOffset: { width: 0, height: 2 }, elevation: 5,
-      minWidth: 100 * scale,
+      borderRadius: 12 * scale,
+      paddingLeft: 5 * scale, paddingRight: 7 * scale, paddingVertical: 3 * scale,
+      borderWidth: 1.5, borderColor: "#FFFFFF",
+      shadowColor: "#000", shadowOpacity: 0.18, shadowRadius: 3, shadowOffset: { width: 0, height: 1 }, elevation: 4,
+      minWidth: 72 * scale,
     }}>
-      <View style={{
-        width: 28 * scale, height: 28 * scale, borderRadius: 14 * scale,
-        backgroundColor: "#F1F8E9", alignItems: "center", justifyContent: "center",
-        borderWidth: 1.5, borderColor: "#C5E1A5",
-      }}>
-        <Text style={{ fontSize: 15 * scale }}>{icon}</Text>
-      </View>
-      <View style={{ flex: 1, minWidth: 56 * scale }}>
-        <Text style={{ fontSize: 12 * scale, fontWeight: "900", color: "#37474F", textAlign: "left", fontVariant: ["tabular-nums"], letterSpacing: 0.3 }}>{time}</Text>
-        <View style={{ height: 6 * scale, borderRadius: 4 * scale, backgroundColor: "#E8F5E9", marginTop: 3 * scale, overflow: "hidden", borderWidth: 1, borderColor: "#C8E6C9" }}>
-          <View style={{ width: `${Math.max(4, Math.min(100, progress * 100))}%`, height: "100%", backgroundColor: bar, borderRadius: 4 * scale }} />
+      <Text style={{ fontSize: 12 * scale }}>{icon}</Text>
+      <View style={{ flex: 1, minWidth: 44 * scale }}>
+        <Text style={{ fontSize: 10 * scale, fontWeight: "800", color: "#37474F", fontVariant: ["tabular-nums"] }}>{time}</Text>
+        <View style={{ height: 4 * scale, borderRadius: 2 * scale, backgroundColor: "#E8F5E9", marginTop: 2 * scale, overflow: "hidden" }}>
+          <View style={{ width: `${Math.max(4, Math.min(100, progress * 100))}%`, height: "100%", backgroundColor: bar, borderRadius: 2 * scale }} />
         </View>
       </View>
     </View>
@@ -417,7 +410,7 @@ export default function FarmScreen() {
                 time={status === "ready" ? "جاهز!" : fmtHMS(remaining)}
                 progress={progress}
                 tone={status === "ready" ? "ready" : "ok"}
-                scale={Math.max(0.85, Math.min(1.2, sc * 1.1))}
+                scale={Math.max(0.7, Math.min(0.95, sc * 0.9))}
               />
             </View>
           )}
@@ -493,25 +486,43 @@ export default function FarmScreen() {
               time={time}
               progress={Math.max(0, Math.min(1, progress))}
               tone={tone}
-              scale={Math.max(0.85, Math.min(1.2, sc * 1.05))}
+              scale={Math.max(0.7, Math.min(0.95, sc * 0.9))}
             />
           </View>
           {/* فقاعات الجمع للمنتجات الجاهزة */}
-          {readyProds.slice(0, 3).map((p: any, idx: number) => (
-            <View key={`rp-${p.id}`} style={{ position: "absolute", bottom: 8 + idx * 28, right: 8 }}>
+          {readyProds.slice(0, 2).map((p: any, idx: number) => (
+            <View key={`rp-${p.id}`} style={{ position: "absolute", bottom: 8 + idx * 26, right: 6 }}>
               <Bob>
                 <Pressable
                   onPress={() => doCollect(zone.cx, zone.cy, p.id)}
                   hitSlop={8}
                   style={s.bubble}
                 >
-                  <ProductArt type={p.productType} size={22} />
+                  <ProductArt type={p.productType} size={20} />
                 </Pressable>
               </Bob>
             </View>
           ))}
         </Pressable>,
       );
+
+      // حيوانات حقيقية تظهر فقط بعد الشراء (لا حيوانات ثابتة في الخلفية)
+      if (list.length > 0) {
+        list.slice(0, 4).forEach((a, i) => {
+          const ax = zone.cx + ((i % 2) * 40 - 20);
+          const ay = zone.cy + 24 + Math.floor(i / 2) * 28;
+          const size = Math.max(36, 52 * sc);
+          out.push(
+            <View
+              key={`live-${a.id}`}
+              pointerEvents="none"
+              style={{ position: "absolute", left: ax * sc - size / 2, top: ay * sc - size, width: size, height: size, zIndex: Math.round(ay) + 15 }}
+            >
+              <AnimalArt type={zone.key} size={size} />
+            </View>,
+          );
+        });
+      }
     });
     return out;
   }, [animals, pendingByAnimal, sc, chipScale, fieldByType, tick, plant.isPending, harvest.isPending, growMs, feedMs, cropPlots, penZones, buildMode]);
