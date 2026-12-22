@@ -182,7 +182,9 @@ export default function FarmScreen() {
   const pending = useMemo(() => productions.filter((p) => !p.collectedAt), [productions]);
   const pendingByAnimal = useMemo(() => new Map(pending.map((p) => [p.animalId, p])), [pending]);
   const coins = Number(state.data?.wallet ?? 0);
+  const usdtBal = Number(state.data?.usdt ?? 0);
   const collected = productions.length - pending.length;
+  const sickCount = animals.filter((a: any) => a.isSick).length;
   const tasks = [
     { t: "اشترِ أول حيوان من المتجر", ok: animals.length >= 1 },
     { t: "امتلك 3 حيوانات", ok: animals.length >= 3 },
@@ -203,15 +205,28 @@ export default function FarmScreen() {
         const [x, y] = c.slots[i];
         const prod = pendingByAnimal.get(a.id);
         const w = c.w * sc, h = w * ((WORLD.aspect as any)[c.sprite] ?? 1);
-        const bubble = prod ? <View style={{ position: "absolute", left: w / 2 - 15, top: -30 }}><Bob><Pressable onPress={() => doCollect(x, y - h * 0.9 / sc, prod.id)} hitSlop={10} style={s.bubble}><ProductArt type={prod.productType} size={24} /></Pressable></Bob></View> : null;
+        const sickMark = a.isSick ? (
+          <View style={{ position: "absolute", left: w / 2 - 14, top: -28, zIndex: 10, backgroundColor: "rgba(255,255,255,0.9)", borderRadius: 12, paddingHorizontal: 4 }}>
+            <Text style={{ fontSize: 20 }}>🤒</Text>
+          </View>
+        ) : a.needsFeed ? (
+          <View style={{ position: "absolute", left: w / 2 - 14, top: -28, zIndex: 10, backgroundColor: "rgba(255,255,255,0.9)", borderRadius: 12, paddingHorizontal: 4 }}>
+            <Text style={{ fontSize: 18 }}>🍽️</Text>
+          </View>
+        ) : null;
+        const bubble = prod && !a.isSick ? <View style={{ position: "absolute", left: w / 2 - 15, top: -30 }}><Bob><Pressable onPress={() => doCollect(x, y - h * 0.9 / sc, prod.id)} hitSlop={10} style={s.bubble}><ProductArt type={prod.productType} size={24} /></Pressable></Bob></View> : null;
         if (key === "bee") {
           out.push(<FlyingBee key={`a${a.id}`} cx={x} cy={y - 40} sc={sc} seed={i + 1} />);
-          if (prod) out.push(<View key={`b${a.id}`} style={{ position: "absolute", left: x * sc - 15, top: (y - 120) * sc, zIndex: 9600 }}><Bob><Pressable onPress={() => doCollect(x, y - 120, prod.id)} hitSlop={10} style={s.bubble}><ProductArt type={prod.productType} size={24} /></Pressable></Bob></View>);
+          if (prod && !a.isSick) out.push(<View key={`b${a.id}`} style={{ position: "absolute", left: x * sc - 15, top: (y - 120) * sc, zIndex: 9600 }}><Bob><Pressable onPress={() => doCollect(x, y - 120, prod.id)} hitSlop={10} style={s.bubble}><ProductArt type={prod.productType} size={24} /></Pressable></Bob></View>);
+          if (a.isSick || a.needsFeed) out.push(<View key={`s${a.id}`} style={{ position: "absolute", left: x * sc - 12, top: (y - 100) * sc, zIndex: 9601 }}>{sickMark}</View>);
           return;
         }
         out.push(
           <View key={`a${a.id}`} style={{ position: "absolute", left: x * sc - w / 2, top: y * sc - h, width: w, height: h, zIndex: Math.round(y) }}>
-            <WalkingAnimal type={key} w={w} h={h} sc={sc} home={[x, y]} area={key === "pig" ? WORLD.pen : WORLD.pasture} seed={a.id + i} onPress={() => setOpenCat(key)}>{bubble}</WalkingAnimal>
+            <WalkingAnimal type={key} w={w} h={h} sc={sc} home={[x, y]} area={key === "pig" ? WORLD.pen : WORLD.pasture} seed={a.id + i} onPress={() => setOpenCat(key)}>
+              {sickMark}
+              {bubble}
+            </WalkingAnimal>
           </View>,
         );
       });
@@ -256,13 +271,21 @@ export default function FarmScreen() {
             const barX0 = 205, barX1 = 410;
             return (
               <>
-                {/* الشريط العلوي: عملات، كاش، نقاط المتجر */}
-                <Pill {...G} x0={540} x1={700} value="" /><At {...G} src={IMG.coin} x={499} y={11} w={82} h={85} /><Num {...G} cx={622} value={fmt(coins)} />
-                <Plus {...G} src={IMG.plus} x={673} onPress={() => router.push({ pathname: "/(tabs)/assets", params: { deposit: "1" } } as never)} />
-                <Pill {...G} x0={800} x1={949} value="" /><At {...G} src={IMG.cash} x={746} y={14} w={90} h={84} /><Num {...G} cx={879} value={String(pending.length)} />
-                <Plus {...G} src={IMG.plus2} x={922} onPress={() => router.push("/(tabs)/storage")} />
+                {/* الشريط العلوي: عملات ذهبية | USDT في الوسط | حيوانات */}
+                <Pill {...G} x0={480} x1={640} value="" /><At {...G} src={IMG.coin} x={439} y={11} w={82} h={85} /><Num {...G} cx={562} value={fmt(coins)} />
+                <Plus {...G} src={IMG.plus} x={613} onPress={() => router.push({ pathname: "/(tabs)/assets", params: { deposit: "1" } } as never)} />
+                {/* رصيد USDT الحقيقي في منتصف الشريط */}
+                <Pill {...G} x0={720} x1={920} value="" />
+                <Text pointerEvents="none" style={{ position: "absolute", left: X(728), top: Y(22), width: 48 * u, height: 48 * u, lineHeight: 48 * u, textAlign: "center", fontSize: 34 * u, fontWeight: "900", color: "#26A17B", textShadowColor: "#fff", textShadowRadius: 2 }}>₮</Text>
+                <Num {...G} cx={830} value={fmt(usdtBal)} />
+                <Plus {...G} src={IMG.plus2} x={893} onPress={() => router.push({ pathname: "/(tabs)/assets", params: { deposit: "1" } } as never)} />
                 <Pill {...G} x0={1060} x1={1217} value="" /><At {...G} src={IMG.token} x={1020} y={12} w={84} h={82} /><Num {...G} cx={1143} value={String(animals.length)} />
                 <Plus {...G} src={IMG.plus3} x={1190} onPress={() => router.push("/(tabs)/store")} />
+                {sickCount > 0 ? (
+                  <View pointerEvents="none" style={{ position: "absolute", left: X(720), top: Y(78), width: 200 * u, alignItems: "center" }}>
+                    <Text style={{ fontSize: 16 * u, fontWeight: "900", color: "#C62828", backgroundColor: "rgba(255,255,255,0.85)", paddingHorizontal: 8 * u, borderRadius: 8 * u }}>🤒 مرضى: {sickCount} — ادعُ صديقاً للعلاج</Text>
+                  </View>
+                ) : null}
 
                 {/* المستوى */}
                 <View pointerEvents="none" style={{ position: "absolute", left: X(barX0), top: Y(32), width: (barX1 - barX0) * u, height: 46 * u, borderRadius: 23 * u, backgroundColor: "#C7C3B8", borderWidth: 2.5 * u, borderColor: "#EEF0E8", overflow: "hidden", justifyContent: "center" }}>
