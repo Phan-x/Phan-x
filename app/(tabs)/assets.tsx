@@ -436,15 +436,6 @@ export default function WalletScreen() {
   const say = (title: string, message?: string) => ask({ title, message, confirmLabel: "حسناً", cancelLabel: null });
   const closeDlg = (v: boolean) => { dlg?.resolve(v); setDlg(null); };
 
-  // فتح نافذة الإيداع الجديدة مباشرةً عند القدوم من زر «+» بجانب USDT في الملف الشخصي (?deposit=1)
-  const { deposit: depositParam } = useLocalSearchParams<{ deposit?: string }>();
-  useEffect(() => {
-    if (depositParam === "1") {
-      setModal("deposit");
-      router.setParams({ deposit: undefined } as never);
-    }
-  }, [depositParam]);
-
   // زر الرجوع في أندرويد: يغلق النافذة المفتوحة أولاً ثم يعود للمزرعة
   useEffect(() => {
     if (Platform.OS !== "android") return;
@@ -555,6 +546,9 @@ export default function WalletScreen() {
   const myDeposits = useMemo(() => items.filter((i) => i.kind === "deposit"), [items]);
   const close = () => router.replace("/(tabs)");
   const openDeposit = () => setModal("deposit");
+  // يفتح نافذة الإيداع مباشرة عند الوصول من صفحة الدعم (…/assets?action=deposit)
+  const { action, t: openStamp } = useLocalSearchParams<{ action?: string; t?: string }>();
+  useEffect(() => { if (action === "deposit") setModal("deposit"); }, [action, openStamp]);
 
   const titleBlock = (
     <>
