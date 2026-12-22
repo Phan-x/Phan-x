@@ -1,15 +1,9 @@
-import { useEffect, useRef, useState } from "react";
-import { Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { useState } from "react";
+import { Image, KeyboardAvoidingView, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
 import { useRouter } from "expo-router";
 import { ScreenContainer } from "@/components/screen-container";
 import { notify } from "@/lib/_core/native-alert";
-
-const P = {
-  bg: "#000000", card: "#1A1A1C", border: "rgba(255,255,255,0.10)", text: "#FFFFFF",
-  muted: "#8A8A8E", accent: "#FFE600", onAccent: "#14120A", soft: "rgba(255,230,0,0.12)",
-};
-const noOutline: any = { outlineStyle: "none", outlineWidth: 0 };
 
 /*
  * ⚠️ REPLACE THESE with the real support contact details before
@@ -25,169 +19,159 @@ const TELEGRAM_USERNAME = "CwaAXx";
  * no database, no waiting. If nothing matches, the user is pointed to
  * Telegram / WhatsApp directly.
  */
-const FAQS: { keywords: string[]; q: string; a: string }[] = [
-  { keywords: ["ايداع", "إيداع", "اضيف رصيد", "أضيف رصيد", "شحن"], q: "كيف أضيف رصيداً؟", a: "من الصفحة الرئيسية اضغط \"إيداع\"، اختر العملة والشبكة وطريقة الدفع، ثم أدخل المبلغ وأرسل الطلب. يقوم فريقنا بمراجعته واعتماده، وبعدها يُضاف الرصيد لحسابك تلقائياً." },
-  { keywords: ["سحب", "اسحب"], q: "كيف أسحب رصيدي؟", a: "من الصفحة الرئيسية اضغط \"سحب\"، أدخل عنوان المحفظة والشبكة والمبلغ. يخضع الطلب لمراجعة إدارية قبل التنفيذ لأسباب أمنية." },
+const A = {
+  bg: require("../assets/support/bg.jpg"), back: require("../assets/support/back.png"),
+  title: require("../assets/support/title.png"), faq: require("../assets/support/faq.png"),
+  farmer: require("../assets/support/farmer.png"), phones: require("../assets/support/phones.png"),
+  agent: require("../assets/support/agent.png"), coins: require("../assets/support/coins.png"),
+  l: require("../assets/support/card_l.png"), m: require("../assets/support/card_m.png"), r: require("../assets/support/card_r.png"),
+};
+
+type Faq = { keywords: string[]; q: string; a: string; icon?: number; go?: { label: string; route: string } };
+const NO_WITHDRAW = "السحب غير متاح من داخل التطبيق حالياً. تواصل مع الدعم قبل إيداع أي مبلغ إذا كان السحب مهماً لك.";
+const history = { label: "فتح سجل العمليات", route: "/transactions" };
+
+// الأسئلة الثمانية المعروضة (بترتيب عمودين كما في التصميم)
+const MAIN: Faq[] = [
+  { q: "كيف أضيف رصيداً؟", keywords: ["إيداع", "ايداع", "أضيف رصيد", "اضيف رصيد", "شحن"], icon: require("../assets/support/wallet.png"), go: { label: "فتح صفحة الإيداع", route: "/receive" }, a: "افتح صفحة الإيداع، اختر الشبكة، حوّل المبلغ إلى العنوان الظاهر، ثم أدخل المبلغ الذي أرسلته وأرسل الطلب. يُضاف الرصيد بعد مراجعة الفريق واعتماده." },
+  { q: "كيف أسجل حساباً جديداً؟", keywords: ["حساب جديد", "تسجيل حساب"], icon: require("../assets/support/register.png"), a: "من شاشة تسجيل الدخول اضغط إنشاء حساب، ثم أدخل البيانات المطلوبة. إذا كنت مسجلاً حالياً فسجّل الخروج أولاً." },
+  { q: "كيف أسحب رصيدي؟", keywords: ["أسحب", "اسحب"], icon: require("../assets/support/usdt.png"), a: NO_WITHDRAW },
+  { q: "كم تستغرق عملية السحب؟", keywords: ["مدة السحب", "تستغرق"], icon: require("../assets/support/clock.png"), a: NO_WITHDRAW },
+  { q: "ما هي شبكة السحب؟", keywords: ["شبكة"], icon: require("../assets/support/globe.png"), a: "شبكة التحويل هي البلوكتشين الذي تنتقل عليه العملة، مثل TRC20 أو BEP20، ويجب أن تطابق العنوان وإلا قد تضيع الأموال. " + NO_WITHDRAW },
+  { q: "ماذا أفعل إذا تأخر الرصيد؟", keywords: ["تأخر", "معلق", "ما اجى"], icon: require("../assets/support/help.png"), go: history, a: "تحقق من حالة الطلب في سجل العمليات. طلبات الإيداع تُراجع يدوياً، وإذا تأخر الطلب أكثر من يوم فافتح محادثة مباشرة مع الدعم." },
+  { q: "كيف أتابع أرباحي؟", keywords: ["أرباح", "ارباح"], icon: require("../assets/support/chart.png"), go: history, a: "تظهر حركات حسابك في سجل العمليات، وأرباح الإحالة تظهر في صفحة الإحالة والمكافآت." },
+  { q: "كيف أغير كلمة المرور؟", keywords: ["كلمة المرور", "الباسورد", "كلمة السر"], icon: require("../assets/support/lock.png"), go: { label: "تغيير كلمة المرور", route: "/change-password" }, a: "من الإعدادات اضغط تغيير كلمة المرور، ثم أدخل الحالية والجديدة وتأكيدها." },
+];
+
+// إجابات إضافية للأسئلة المكتوبة يدوياً
+const EXTRA: Faq[] = [
   { keywords: ["سجل", "العمليات", "تاريخ المعاملات", "الحركات"], q: "أين أجد سجل العمليات؟", a: "من صفحة الملف الشخصي اضغط \"سجل العمليات\"، أو من الصفحة الرئيسية اضغط \"السجل\" أعلى بطاقة الرصيد." },
   { keywords: ["مصادقة ثنائية", "2fa", "تحقق بخطوتين"], q: "كيف أفعّل المصادقة الثنائية؟", a: "من الإعدادات → المصادقة الثنائية، فعّل المفتاح. (ملاحظة: هذه الميزة قيد التطوير ولم تُفعَّل بشكل كامل بعد.)" },
-  { keywords: ["كلمة المرور", "الباسورد", "غير كلمة السر"], q: "كيف أغيّر كلمة المرور؟", a: "من صفحة الملف الشخصي اضغط \"تغيير كلمة المرور\"، أدخل كلمة المرور الحالية والجديدة وتأكيدها." },
   { keywords: ["عملة", "اللغة", "لغة التطبيق"], q: "كيف أغيّر العملة أو اللغة؟", a: "من الإعدادات → العملة الأصلية أو اللغة، اختر ما يناسبك ويُحفظ تلقائياً." },
   { keywords: ["طلبي معلق", "لسا ما اجى", "متى يوافق", "تأخر الطلب"], q: "طلبي معلّق منذ فترة، متى يُعتمد؟", a: "طلبات الإيداع والسحب تُراجع يدوياً من فريقنا وعادة تُعتمد خلال ساعات العمل. إذا تأخر الطلب أكثر من يوم، تواصل معنا مباشرة عبر تليجرام أدناه." },
   { keywords: ["رسوم", "عمولة"], q: "هل توجد رسوم على العمليات؟", a: "الرسوم إن وجدت تظهر بوضوح قبل تأكيد أي عملية إيداع أو سحب داخل التطبيق." },
 ];
 
-type ChatMsg = { id: string; from: "user" | "bot"; text: string; contact?: boolean };
+const findAnswer = (text: string) => [...MAIN, ...EXTRA].find((f) => f.keywords.some((k) => text.toLowerCase().includes(k.toLowerCase())));
 
-function findAnswer(text: string): string | null {
-  const clean = text.trim().toLowerCase();
-  for (const item of FAQS) {
-    if (item.keywords.some((k) => clean.includes(k.toLowerCase()))) {
-      return item.a;
-    }
-  }
-  return null;
-}
+const ratio = (src: number) => { const s = Image.resolveAssetSource?.(src); return s?.width ? s.width / s.height : undefined; };
+// صورة بعرض محدد مع الحفاظ على أبعادها الأصلية (r = العرض ÷ الارتفاع)
+const Pic = ({ src, w, r }: { src: number; w: number; r: number }) => <Image source={src} style={{ width: w, height: w / (ratio(src) ?? r) }} resizeMode="contain" />;
 
 export default function SupportScreen() {
   const router = useRouter();
+  const { width } = useWindowDimensions();
+  const W = Math.min(width - 20, 880);
+  const two = W >= 660;
+  const k = Math.min(W / 420, 1.5);
+  const [active, setActive] = useState<Faq | null>(null);
   const [message, setMessage] = useState("");
-  const [chat, setChat] = useState<ChatMsg[]>([
-    { id: "welcome", from: "bot", text: "مرحباً 👋 أنا مساعد CwaAX الآلي. اسألني عن أي شيء يخص التطبيق (الإيداع، السحب، كلمة المرور...) وسأجيبك فوراً." },
-  ]);
-  const scrollRef = useRef<ScrollView>(null);
-
-  useEffect(() => {
-    setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 50);
-  }, [chat.length]);
 
   const openTelegram = () => {
-    Linking.openURL(`https://t.me/${TELEGRAM_USERNAME}`).catch(() =>
-      notify("تعذر الفتح", "تأكد من تثبيت تطبيق تليجرام."),
-    );
+    Linking.openURL(`https://t.me/${TELEGRAM_USERNAME}`).catch(() => notify("تعذر الفتح", "تأكد من تثبيت تطبيق تليجرام."));
   };
-
-  const handleSend = () => {
-    const text = message.trim();
-    if (!text) {
-      notify("اكتب رسالة", "أدخل سؤالك أولاً.");
-      return;
-    }
-    const userMsg: ChatMsg = { id: `u-${Date.now()}`, from: "user", text };
+  const send = () => {
+    const q = message.trim();
+    if (!q) { notify("اكتب رسالة", "أدخل سؤالك أولاً."); return; }
     setMessage("");
-    const answer = findAnswer(text);
-    if (answer) {
-      setChat((c) => [...c, userMsg, { id: `b-${Date.now()}`, from: "bot", text: answer }]);
-    } else {
-      setChat((c) => [
-        ...c,
-        userMsg,
-        { id: `b-${Date.now()}`, from: "bot", text: "لم أجد إجابة جاهزة لسؤالك. تواصل معنا مباشرة عبر تليجرام:", contact: true },
-      ]);
-    }
+    setActive({ q, keywords: [], a: findAnswer(q)?.a ?? "لم أجد إجابة جاهزة لسؤالك. افتح محادثة مباشرة مع فريق الدعم." });
   };
-
-  const askFaq = (item: (typeof FAQS)[number]) => {
-    setChat((c) => [
-      ...c,
-      { id: `u-${Date.now()}`, from: "user", text: item.q },
-      { id: `b-${Date.now()}`, from: "bot", text: item.a },
-    ]);
-  };
-
-  const TelegramButton = ({ label }: { label: string }) => (
-    <Pressable onPress={openTelegram} style={({ pressed }) => [styles.tgBtn, pressed && { opacity: 0.75 }]}>
-      <View style={styles.tgIcon}>
-        <MaterialIcons name="send" size={16} color={P.onAccent} />
-      </View>
-      <Text style={styles.tgText}>{label}</Text>
-      <MaterialIcons name="chevron-left" size={22} color={P.text} />
-    </Pressable>
-  );
+  const list = two ? MAIN : [0, 1, 2, 4, 3, 5, 6, 7].map((i) => MAIN[i]);
 
   return (
     <ScreenContainer className="px-0" edges={["top", "left", "right"]}>
-      <View style={{ flex: 1, backgroundColor: P.bg }}>
-        <View style={styles.header}>
-          <Pressable onPress={() => router.back()} style={styles.circleBtn} hitSlop={8}>
-            <MaterialIcons name="arrow-forward" size={22} color={P.text} />
-          </Pressable>
-          <Text style={styles.title}>مركز الدعم</Text>
-          <View style={styles.circleBtn} />
-        </View>
+      <View style={s.root}>
+        <Image source={A.bg} style={s.bg} resizeMode="cover" />
+        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={s.content}>
+          <View style={{ width: W, direction: "ltr", alignItems: "center", gap: 10 }}>
+            <Pic src={A.title} w={Math.min(W * 0.72, 560)} r={3.7} />
+            <Pressable onPress={() => router.back()} accessibilityLabel="رجوع" hitSlop={10} style={s.back}>
+              <Pic src={A.back} w={28} r={1} />
+            </Pressable>
 
-        <ScrollView ref={scrollRef} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-          {chat.map((m) => (
-            <View key={m.id} style={{ marginBottom: 12 }}>
-              <View style={[styles.bubble, m.from === "user" ? styles.bubbleUser : styles.bubbleBot]}>
-                {m.from === "bot" && (
-                  <View style={styles.botTag}>
-                    <MaterialIcons name="smart-toy" size={14} color={P.accent} />
-                    <Text style={styles.botTagText}>رد آلي</Text>
-                  </View>
-                )}
-                <Text style={[styles.bubbleText, m.from === "user" && { color: P.onAccent, fontWeight: "700" }]}>{m.text}</Text>
+            <View style={[s.panel, s.row]}>
+              <Pic src={A.farmer} w={76 * k} r={1.1} />
+              <View style={s.flex}>
+                <Text style={[s.h2, { fontSize: 15 * k }]}>نحن هنا لمساعدتك في أي وقت</Text>
+                <Text style={[s.p, { fontSize: 11 * k }]}>فريق الدعم جاهز للإجابة على جميع استفساراتك</Text>
               </View>
-              {m.contact && (
-                <View style={{ marginTop: 8 }}>
-                  <TelegramButton label="تليجرام" />
-                </View>
-              )}
+              <Pic src={A.phones} w={54 * k} r={1.05} />
             </View>
-          ))}
 
-          <Text style={styles.section}>أسئلة شائعة</Text>
-          <View style={styles.faqWrap}>
-            {FAQS.map((item) => (
-              <Pressable key={item.q} onPress={() => askFaq(item)} style={({ pressed }) => [styles.chip, pressed && { opacity: 0.7 }]}>
-                <Text style={styles.chipText}>{item.q}</Text>
+            <Pic src={A.faq} w={Math.min(W * 0.68, 520)} r={6} />
+
+            <View style={s.grid}>
+              {list.map((f) => (
+                <Pressable key={f.q} accessibilityRole="button" onPress={() => setActive(f)} style={({ pressed }) => [s.card, { width: two ? (W - 8) / 2 : W }, pressed && s.pressed]}>
+                  <Image source={A.l} style={{ width: 74, height: 64 }} resizeMode="stretch" />
+                  <Image source={A.m} style={{ position: "absolute", left: 73, right: 28, height: 64, width: undefined }} resizeMode="stretch" />
+                  <Text style={s.q}>{f.q}</Text>
+                  <Image source={f.icon!} style={{ width: 44, height: 44, marginRight: 6, zIndex: 1 }} resizeMode="contain" />
+                  <Image source={A.r} style={{ width: 28, height: 64, position: "absolute", right: 0, zIndex: 0 }} resizeMode="stretch" />
+                </Pressable>
+              ))}
+            </View>
+
+            <View style={s.panel}>
+              <Text style={[s.h2, { fontSize: 18 * k }]}>تواصل معنا مباشرة</Text>
+              <Text style={[s.p, { fontSize: 12 * k }]}>إذا لم تجد ما تبحث عنه، فريق الدعم جاهز لمساعدتك</Text>
+              <View style={[s.row, { justifyContent: "space-between" }]}>
+                <Pic src={A.agent} w={W * 0.42} r={1.1} />
+                <Pic src={A.coins} w={W * 0.27} r={0.68} />
+              </View>
+              <Pressable accessibilityRole="button" onPress={openTelegram} style={({ pressed }) => [s.green, pressed && s.pressed]}>
+                <Text style={s.greenText}>فتح محادثة مباشرة</Text>
+                <MaterialIcons name="chat" size={22} color="#fff" />
               </Pressable>
-            ))}
+            </View>
           </View>
-
-          <Text style={[styles.section, { marginTop: 24 }]}>تواصل مباشر</Text>
-          <TelegramButton label={`@${TELEGRAM_USERNAME}`} />
         </ScrollView>
 
-        <View style={styles.composer}>
-          <TextInput
-            value={message}
-            onChangeText={setMessage}
-            placeholder="اكتب سؤالك..."
-            placeholderTextColor={P.muted}
-            style={[styles.input, noOutline]}
-            underlineColorAndroid="transparent"
-            textAlign="right"
-            onSubmitEditing={handleSend}
-            returnKeyType="send"
-          />
-          <Pressable onPress={handleSend} style={({ pressed }) => [styles.send, pressed && { opacity: 0.8 }]}>
-            <MaterialIcons name="send" size={20} color={P.onAccent} style={{ transform: [{ scaleX: -1 }] }} />
-          </Pressable>
-        </View>
+        <Modal visible={!!active} transparent animationType="fade" onRequestClose={() => setActive(null)}>
+          <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={s.backdrop}>
+            <View style={s.sheet}>
+              <ScrollView style={{ flexGrow: 0 }} keyboardShouldPersistTaps="handled">
+                <Text style={[s.h2, { fontSize: 18 }]}>{active?.q}</Text>
+                <Text style={[s.p, s.answer]}>{active?.a}</Text>
+              </ScrollView>
+              {active?.go ? (
+                <Pressable style={s.green} onPress={() => { const r = active.go!.route; setActive(null); router.push(r as never); }}>
+                  <Text style={s.greenText}>{active.go.label}</Text>
+                </Pressable>
+              ) : null}
+              <View style={s.row}>
+                <Pressable onPress={send} style={s.send} accessibilityLabel="إرسال"><MaterialIcons name="send" size={20} color="#fff" style={{ transform: [{ scaleX: -1 }] }} /></Pressable>
+                <TextInput value={message} onChangeText={setMessage} onSubmitEditing={send} placeholder="اكتب سؤالاً آخر..." placeholderTextColor="#9A7B55" style={s.input} textAlign="right" />
+              </View>
+              <Pressable onPress={() => setActive(null)} style={s.close}><Text style={s.p}>إغلاق</Text></Pressable>
+            </View>
+          </KeyboardAvoidingView>
+        </Modal>
       </View>
     </ScreenContainer>
   );
 }
 
-const styles = StyleSheet.create({
-  header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 20, paddingTop: 12, paddingBottom: 8 },
-  circleBtn: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center", backgroundColor: P.card, borderWidth: 1, borderColor: P.border },
-  title: { color: P.text, fontSize: 20, fontWeight: "900" },
-  content: { paddingHorizontal: 20, paddingTop: 14, paddingBottom: 24 },
-  bubble: { maxWidth: "88%", borderRadius: 20, paddingHorizontal: 16, paddingVertical: 14 },
-  bubbleBot: { alignSelf: "flex-start", backgroundColor: P.card, borderWidth: 1, borderColor: P.border, borderTopRightRadius: 6 },
-  bubbleUser: { alignSelf: "flex-end", backgroundColor: P.accent, borderTopLeftRadius: 6 },
-  botTag: { flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-start", backgroundColor: P.soft, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 10, marginBottom: 10 },
-  botTagText: { color: P.accent, fontSize: 11, fontWeight: "800" },
-  bubbleText: { color: P.text, fontSize: 15, lineHeight: 25, textAlign: "right" },
-  section: { color: P.muted, fontSize: 13, fontWeight: "700", textAlign: "right", marginTop: 8, marginBottom: 12 },
-  faqWrap: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  chip: { paddingHorizontal: 14, paddingVertical: 10, borderRadius: 18, backgroundColor: P.card, borderWidth: 1, borderColor: P.border },
-  chipText: { color: P.text, fontSize: 13, fontWeight: "600" },
-  tgBtn: { flexDirection: "row", alignItems: "center", gap: 12, height: 58, borderRadius: 18, backgroundColor: P.card, borderWidth: 1, borderColor: "rgba(255,230,0,0.35)", paddingHorizontal: 14 },
-  tgIcon: { width: 34, height: 34, borderRadius: 17, backgroundColor: P.accent, alignItems: "center", justifyContent: "center" },
-  tgText: { flex: 1, color: P.text, fontSize: 16, fontWeight: "800", textAlign: "right" },
-  composer: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 20, paddingTop: 10, paddingBottom: 14, borderTopWidth: 1, borderTopColor: P.border, backgroundColor: P.bg },
-  input: { flex: 1, minWidth: 0, height: 50, borderRadius: 25, backgroundColor: P.card, borderWidth: 1, borderColor: P.border, color: P.text, fontSize: 14, paddingHorizontal: 18 },
-  send: { width: 50, height: 50, borderRadius: 25, backgroundColor: P.accent, alignItems: "center", justifyContent: "center" },
+const s = StyleSheet.create({
+  root: { flex: 1, backgroundColor: "#6FAE22", overflow: "hidden" },
+  bg: { position: "absolute", width: "100%", height: "100%" },
+  content: { alignItems: "center", paddingVertical: 8, paddingBottom: 28 },
+  back: { position: "absolute", left: 0, top: 0, width: 44, height: 44, borderRadius: 22, backgroundColor: "#B9691F", alignItems: "center", justifyContent: "center" },
+  panel: { width: "100%", backgroundColor: "#FFE9B8", borderColor: "#E8A52E", borderWidth: 3, borderRadius: 24, padding: 10, gap: 8, elevation: 4 },
+  row: { flexDirection: "row", alignItems: "center", gap: 8 },
+  flex: { flex: 1 },
+  h2: { color: "#4A2508", fontWeight: "900", textAlign: "center", writingDirection: "rtl" },
+  p: { color: "#5C3716", fontWeight: "600", textAlign: "center", writingDirection: "rtl" },
+  grid: { width: "100%", flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  card: { flexDirection: "row", alignItems: "center", minHeight: 64 },
+  q: { flex: 1, zIndex: 1, color: "#4A2508", fontSize: 15, fontWeight: "900", textAlign: "center", writingDirection: "rtl" },
+  pressed: { opacity: 0.75, transform: [{ scale: 0.98 }] },
+  green: { flexDirection: "row", gap: 8, alignSelf: "center", minHeight: 50, paddingHorizontal: 30, borderRadius: 25, backgroundColor: "#2E9E2A", borderWidth: 2, borderColor: "#A6E36B", alignItems: "center", justifyContent: "center" },
+  greenText: { color: "#fff", fontSize: 17, fontWeight: "900" },
+  backdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.55)", justifyContent: "center", padding: 18 },
+  sheet: { width: "100%", maxWidth: 480, maxHeight: "90%", alignSelf: "center", backgroundColor: "#FFF1CF", borderColor: "#E8A52E", borderWidth: 3, borderRadius: 24, padding: 16, gap: 12 },
+  answer: { fontSize: 15, lineHeight: 26, marginTop: 10 },
+  input: { flex: 1, minWidth: 0, height: 46, borderRadius: 23, backgroundColor: "#fff", paddingHorizontal: 16, color: "#4A2508" },
+  send: { width: 46, height: 46, borderRadius: 23, backgroundColor: "#2E9E2A", alignItems: "center", justifyContent: "center" },
+  close: { alignSelf: "center", padding: 8 },
 });
