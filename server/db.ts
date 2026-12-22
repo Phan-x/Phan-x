@@ -2875,6 +2875,19 @@ function multiplyDecimalsTo8(value: string, rate: string): string {
   return `${whole}.${fraction}`;
 }
 
+// جمع قيمتين عشريتين بدقة 8 منازل دون تحويل إلى float
+function addDecimalsTo8(a: string, b: string): string {
+  const toScaled = (raw: string) => {
+    const [whole, fraction = ""] = String(raw).split(".");
+    if (!/^\d+$/.test(whole) || !/^\d*$/.test(fraction)) throw new Error("Invalid decimal value");
+    return BigInt(whole) * (10n ** 8n) + BigInt((fraction + "00000000").slice(0, 8) || "0");
+  };
+  const sum = toScaled(a) + toScaled(b);
+  const whole = sum / (10n ** 8n);
+  const fraction = String(sum % (10n ** 8n)).padStart(8, "0");
+  return `${whole}.${fraction}`;
+}
+
 // Convert a USDT numeric string to farm coins with integer arithmetic (8 decimals).
 export function usdtToCoins(usdt: string): string {
   const [whole, fraction = ""] = String(usdt).split(".");
@@ -2897,10 +2910,13 @@ const FARM_DDL: string[] = [
   `CREATE TABLE IF NOT EXISTS farm_animals (id SERIAL PRIMARY KEY, "userId" INTEGER NOT NULL, "catalogId" INTEGER NOT NULL, "animalKey" VARCHAR(48) NOT NULL, "animalType" VARCHAR(24) NOT NULL, "displayName" VARCHAR(100) NOT NULL, "productType" VARCHAR(48) NOT NULL, "productName" VARCHAR(100) NOT NULL, "purchasePrice" NUMERIC(24,8) NOT NULL, "dailyRate" NUMERIC(8,6) NOT NULL, "purchasedAt" TIMESTAMP NOT NULL DEFAULT NOW(), "nextProductionAt" TIMESTAMP NOT NULL, active BOOLEAN NOT NULL DEFAULT TRUE)`,
   `CREATE INDEX IF NOT EXISTS farm_animals_user_idx ON farm_animals ("userId")`,
   `CREATE INDEX IF NOT EXISTS farm_animals_due_idx ON farm_animals (active, "nextProductionAt")`,
-  `CREATE TABLE IF NOT EXISTS farm_productions (id SERIAL PRIMARY KEY, "userId" INTEGER NOT NULL, "animalId" INTEGER NOT NULL, "productType" VARCHAR(48) NOT NULL, "productName" VARCHAR(100) NOT NULL, amount NUMERIC(24,8) NOT NULL, "producedAt" TIMESTAMP NOT NULL DEFAULT NOW(), "collectedAt" TIMESTAMP)`,
+  `CREATE TABLE IF NOT EXISTS farm_productions (id SERIAL PRIMARY KEY, "userId" INTEGER NOT NULL, "animalId" INTEGER NOT NULL, "productType" VARCHAR(48) NOT NULL, "productName" VARCHAR(100) NOT NULL, amount NUMERIC(24,8) NOT NULL, "producedAt" TIMESTAMP NOT NULL DEFAULT NOW(), "collectedAt" TIMESTAMP, "soldAt" TIMESTAMP)`,
   `CREATE INDEX IF NOT EXISTS farm_productions_user_idx ON farm_productions ("userId")`,
   `CREATE INDEX IF NOT EXISTS farm_productions_pending_idx ON farm_productions ("animalId", "collectedAt")`,
   `CREATE UNIQUE INDEX IF NOT EXISTS farm_one_pending_product_per_animal ON farm_productions ("animalId") WHERE "collectedAt" IS NULL`,
+  `ALTER TABLE farm_productions ADD COLUMN IF NOT EXISTS "soldAt" TIMESTAMP`,
+  // المنتجات التي جُمعت سابقاً (قبل نظام المخزن) اعتُبرت مبيعة مسبقاً حتى لا تُباع مرتين — يُنفَّذ مرة واحدة عند الإقلاع
+  `UPDATE farm_productions SET "soldAt" = "collectedAt" WHERE "collectedAt" IS NOT NULL AND "soldAt" IS NULL`,
   `INSERT INTO farm_animal_catalog ("animalKey", "animalType", tier, "displayName", "productType", "productName", price, "dailyRate") VALUES
    ('chicken_1','chicken',1,'الدجاجة الأولى','egg','بيضة',50,0.035),
    ('chicken_2','chicken',2,'الدجاجة الثانية','egg','بيضة',75,0.035),
@@ -2999,16 +3015,62 @@ export async function collectFarmProduction(userId: number, productionId: number
     const animal = (await tx.select().from(farmAnimals).where(and(eq(farmAnimals.id, production.animalId), eq(farmAnimals.userId, userId))).limit(1))[0];
     if (!animal) throw new TRPCError({ code: "BAD_REQUEST", message: "الحيوان المرتبط بهذا المنتج غير موجود" });
     await tx.update(farmAnimals).set({ nextProductionAt: new Date(now.getTime() + FARM_CYCLE_MS) }).where(eq(farmAnimals.id, animal.id));
-    // Serialize first-wallet-row creation for this user if they do not yet have a coin balance row.
+    // الجمع يضيف المنتج إلى المخزن فقط — لا تُضاف عملات حتى يبيع المستخدم المنتج من المخزن
+    return { success: true, amount: production.amount, productName: production.productName, productType: production.productType, animalName: animal.displayName };
+  });
+}
+
+/** بيع منتجات من المخزن: يخصم الكمية المطلوبة من المنتجات المجمّعة غير المبيعة ويضيف قيمتها إلى رصيد عملات المزرعة */
+export async function sellFarmProducts(userId: number, productType: string, quantity: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  if (!Number.isInteger(quantity) || quantity < 1) throw new TRPCError({ code: "BAD_REQUEST", message: "الكمية يجب أن تكون عدداً صحيحاً أكبر من صفر" });
+  await ensureFarmSchema(db);
+  return db.transaction(async (tx) => {
+    const stock = await tx
+      .select()
+      .from(farmProductions)
+      .where(and(
+        eq(farmProductions.userId, userId),
+        eq(farmProductions.productType, productType),
+        sql`${farmProductions.collectedAt} IS NOT NULL`,
+        sql`${farmProductions.soldAt} IS NULL`,
+      ))
+      .orderBy(farmProductions.collectedAt)
+      .limit(quantity);
+    if (stock.length < quantity) {
+      throw new TRPCError({ code: "BAD_REQUEST", message: stock.length === 0 ? "لا توجد كمية كافية من هذا المنتج في المخزن" : `المتوفر في المخزن ${stock.length} فقط` });
+    }
+    const now = new Date();
+    const ids = stock.map((p) => p.id);
+    await tx.update(farmProductions).set({ soldAt: now }).where(and(eq(farmProductions.userId, userId), inArray(farmProductions.id, ids)));
+    // جمع المبالغ بدقة عشرية كنصوص numeric
+    let total = "0";
+    for (const p of stock) {
+      total = addDecimalsTo8(total, String(p.amount));
+    }
     await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for("update");
     const balance = (await tx.select().from(walletBalances).where(and(eq(walletBalances.userId, userId), eq(walletBalances.currency, FARM_CURRENCY))).limit(1))[0];
     if (balance) {
-      await tx.update(walletBalances).set({ amount: sql`${walletBalances.amount} + ${production.amount}`, updatedAt: now }).where(eq(walletBalances.id, balance.id));
+      await tx.update(walletBalances).set({ amount: sql`${walletBalances.amount} + ${total}`, updatedAt: now }).where(eq(walletBalances.id, balance.id));
     } else {
-      await tx.insert(walletBalances).values({ userId, currency: FARM_CURRENCY, amount: production.amount });
+      await tx.insert(walletBalances).values({ userId, currency: FARM_CURRENCY, amount: total });
     }
-    await tx.insert(transactions).values({ transactionId: `FEARN-${randomUUID().replace(/-/g, "")}`, userId, type: "farm_earning", amount: production.amount, currency: FARM_CURRENCY, status: "completed" });
-    return { success: true, amount: production.amount, productName: production.productName, animalName: animal.displayName };
+    await tx.insert(transactions).values({
+      transactionId: `FSALE-${randomUUID().replace(/-/g, "")}`,
+      userId,
+      type: "farm_earning",
+      amount: total,
+      currency: FARM_CURRENCY,
+      status: "completed",
+    });
+    return {
+      success: true,
+      productType,
+      productName: stock[0].productName,
+      quantity: stock.length,
+      amount: total,
+    };
   });
 }
 
