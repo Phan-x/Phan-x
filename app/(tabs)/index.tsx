@@ -124,16 +124,58 @@ function Pill({ u, bw, bh, x0, x1 }: G & { x0: number; x1: number; value?: strin
     </View>
   );
 }
-function Num({ u, bw, bh, cx, value }: G & { cx: number; value: string }) {
-  return <Text pointerEvents="none" numberOfLines={1} style={{ position: "absolute", left: px(cx - 50, "L", u, bw), top: py(33, u, bh), width: 100 * u, height: 43 * u, lineHeight: 43 * u, textAlign: "center", fontSize: 30 * u, fontWeight: "900", color: INK }}>{value}</Text>;
+/** رقم رصيد بعرض كافٍ حتى لا يُقصّ أو يتداخل مع + */
+function BalNum({ u, bw, bh, x, w, value, color = INK }: G & { x: number; w: number; value: string; color?: string }) {
+  const fs = Math.min(28 * u, Math.max(14, (w * u) / Math.max(4, value.length) * 1.35));
+  return (
+    <Text
+      pointerEvents="none"
+      numberOfLines={1}
+      adjustsFontSizeToFit
+      minimumFontScale={0.55}
+      style={{
+        position: "absolute",
+        left: px(x, "L", u, bw),
+        top: py(33, u, bh),
+        width: w * u,
+        height: 43 * u,
+        lineHeight: 43 * u,
+        textAlign: "center",
+        fontSize: fs,
+        fontWeight: "900",
+        color,
+      }}
+    >
+      {value}
+    </Text>
+  );
 }
 function Plus({ u, bw, bh, src, x, onPress }: G & { src: any; x: number; onPress: () => void }) {
   return (
-    <Pressable onPress={onPress} style={{ position: "absolute", left: px(x, "L", u, bw), top: py(27, u, bh), width: 54 * u, height: 54 * u }}>
+    <Pressable onPress={onPress} hitSlop={6} style={{ position: "absolute", left: px(x, "L", u, bw), top: py(27, u, bh), width: 54 * u, height: 54 * u, zIndex: 20 }}>
       <Image source={src} resizeMode="stretch" style={{ width: "100%", height: "100%" }} />
     </Pressable>
   );
 }
+
+const pad2 = (n: number) => String(Math.max(0, Math.floor(n))).padStart(2, "0");
+const fmtHMS = (ms: number) => {
+  const t = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(t / 3600);
+  const m = Math.floor((t % 3600) / 60);
+  const s = t % 60;
+  if (h > 0) return `${h}:${pad2(m)}:${pad2(s)}`;
+  return `${pad2(m)}:${pad2(s)}`;
+};
+
+/** مواقع حقول الزراعة على لوحة المزرعة (إحداثيات التصميم 1672×941) */
+const CROP_PLOTS: { type: string; name: string; x: number; y: number; w: number; emoji: string }[] = [
+  { type: "wheat", name: "قمح", x: 760, y: 400, w: 110, emoji: "🌾" },
+  { type: "corn", name: "ذرة", x: 880, y: 395, w: 110, emoji: "🌽" },
+  { type: "tomato", name: "طماطم", x: 1000, y: 500, w: 95, emoji: "🍅" },
+  { type: "potato", name: "بطاطا", x: 1100, y: 515, w: 95, emoji: "🥔" },
+  { type: "lettuce", name: "خس", x: 1200, y: 530, w: 95, emoji: "🥬" },
+];
 
 export default function FarmScreen() {
   const { user } = useAuth();
@@ -152,14 +194,39 @@ export default function FarmScreen() {
 
   const state = trpc.farm.state.useQuery(undefined, { enabled: !!user, refetchInterval: 8000, refetchOnWindowFocus: true });
   const lastPos = useRef({ x: 400, y: 400 });
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => setTick((n) => n + 1), 1000);
+    return () => clearInterval(t);
+  }, []);
+  const serverNow = state.data?.now ? new Date(state.data.now).getTime() : Date.now();
+  const clientSkew = useRef(0);
+  useEffect(() => {
+    if (state.data?.now) clientSkew.current = Date.now() - new Date(state.data.now).getTime();
+  }, [state.data?.now]);
+  const nowMs = () => Date.now() - clientSkew.current;
+
   const collect = trpc.farm.collect.useMutation({
     onSuccess: async (r: any) => {
-      // الجمع يضيف المنتج للمخزن فقط — لا عملات حتى البيع
       const label = r?.productName ? `+1 ${r.productName}` : "+1 منتج";
       setFloats((f) => [...f, { id: Date.now(), text: label, x: lastPos.current.x, y: lastPos.current.y }]);
-      await Promise.all([utils.farm.state.invalidate()]);
+      await utils.farm.state.invalidate();
     },
     onError: (e) => setToast(`تعذر الجمع: ${e.message}`),
+  });
+  const plant = trpc.farm.plantCrop.useMutation({
+    onSuccess: async (r: any) => {
+      setFloats((f) => [...f, { id: Date.now(), text: `🌱 ${r.cropName}`, x: lastPos.current.x, y: lastPos.current.y }]);
+      await utils.farm.state.invalidate();
+    },
+    onError: (e) => setToast(`تعذر الزراعة: ${e.message}`),
+  });
+  const harvest = trpc.farm.harvestCrop.useMutation({
+    onSuccess: async (r: any) => {
+      setFloats((f) => [...f, { id: Date.now(), text: `+${r.harvested} ${r.cropName}`, x: lastPos.current.x, y: lastPos.current.y }]);
+      await utils.farm.state.invalidate();
+    },
+    onError: (e) => setToast(`تعذر الحصاد: ${e.message}`),
   });
 
   // مقياس العالم: اللوحة تغطي الشاشة بالكامل (cover) وتتمركز؛ الزائد يُقصّ أو يُمرَّر أفقيًا
@@ -183,8 +250,15 @@ export default function FarmScreen() {
   const pendingByAnimal = useMemo(() => new Map(pending.map((p) => [p.animalId, p])), [pending]);
   const coins = Number(state.data?.wallet ?? 0);
   const usdtBal = Number(state.data?.usdt ?? 0);
+  const coinsText = fmt(coins);
+  const usdtText = fmt(usdtBal);
   const collected = productions.length - pending.length;
-  const sickCount = animals.filter((a: any) => a.isSick).length;
+  const sickCount = animals.filter((a: any) => a.isSick || a.feedStatus === "sick").length;
+  const hungryCount = animals.filter((a: any) => a.feedStatus === "hungry").length;
+  const cropFields: any[] = state.data?.crops?.fields ?? [];
+  const fieldByType = useMemo(() => new Map(cropFields.map((f: any) => [f.cropType, f])), [cropFields]);
+  // tick يُستخدم لإعادة حساب المؤقتات كل ثانية
+  void tick;
   const tasks = [
     { t: "اشترِ أول حيوان من المتجر", ok: animals.length >= 1 },
     { t: "امتلك 3 حيوانات", ok: animals.length >= 3 },
@@ -198,6 +272,56 @@ export default function FarmScreen() {
   // عناصر العالم مرتبة بالعمق
   const items = useMemo(() => {
     const out: React.ReactNode[] = [];
+    const n = nowMs();
+
+    // حقول الزراعة على الأرض — زراعة / مؤقت / حصاد
+    CROP_PLOTS.forEach((plot) => {
+      const field = fieldByType.get(plot.type) as any;
+      const status = field?.status ?? "empty";
+      let remaining = 0;
+      if (status === "growing" && field?.readyAt) remaining = Math.max(0, new Date(field.readyAt).getTime() - n);
+      else if (status === "growing") remaining = field?.remainingMs ?? 0;
+      const label =
+        status === "ready" ? "جاهز!" :
+        status === "growing" ? fmtHMS(remaining) :
+        "ازرع";
+      const bg =
+        status === "ready" ? "rgba(70,193,58,0.92)" :
+        status === "growing" ? "rgba(255,248,220,0.94)" :
+        "rgba(255,255,255,0.88)";
+      const onPress = () => {
+        lastPos.current = { x: plot.x * sc, y: plot.y * sc };
+        if (status === "empty" && !plant.isPending) plant.mutate({ cropType: plot.type as any });
+        else if (status === "ready" && !harvest.isPending) harvest.mutate({ cropType: plot.type as any });
+      };
+      out.push(
+        <Pressable
+          key={`crop-${plot.type}`}
+          onPress={onPress}
+          style={{
+            position: "absolute",
+            left: plot.x * sc,
+            top: plot.y * sc,
+            width: plot.w * sc,
+            height: Math.max(56, plot.w * 0.55 * sc),
+            zIndex: 8500,
+            alignItems: "center",
+            justifyContent: "flex-start",
+          }}
+        >
+          <Text style={{ fontSize: Math.max(18, 28 * sc) }}>{status === "empty" ? "🪴" : plot.emoji}</Text>
+          <View style={{ marginTop: 2, backgroundColor: bg, borderRadius: 10, paddingHorizontal: 8, paddingVertical: 3, borderWidth: 1.5, borderColor: status === "ready" ? "#2E8F25" : "#B98A45", minWidth: 64 }}>
+            <Text style={{ fontSize: Math.max(10, 12 * sc), fontWeight: "900", color: status === "ready" ? "#fff" : "#5A3A12", textAlign: "center" }}>
+              {plot.name}
+            </Text>
+            <Text style={{ fontSize: Math.max(10, 11 * sc), fontWeight: "800", color: status === "hungry" ? "#C62828" : status === "ready" ? "#E8FFE8" : "#287B3B", textAlign: "center" }}>
+              {label}
+            </Text>
+          </View>
+        </Pressable>,
+      );
+    });
+
     CAT_KEYS.forEach((key) => {
       const c = CATS[key];
       const list = animals.filter((a) => a.animalType === key);
@@ -205,26 +329,30 @@ export default function FarmScreen() {
         const [x, y] = c.slots[i];
         const prod = pendingByAnimal.get(a.id);
         const w = c.w * sc, h = w * ((WORLD.aspect as any)[c.sprite] ?? 1);
-        const sickMark = a.isSick ? (
-          <View style={{ position: "absolute", left: w / 2 - 14, top: -28, zIndex: 10, backgroundColor: "rgba(255,255,255,0.9)", borderRadius: 12, paddingHorizontal: 4 }}>
-            <Text style={{ fontSize: 20 }}>🤒</Text>
+        const status = a.feedStatus ?? (a.isSick ? "sick" : a.needsFeed ? "hungry" : "fed");
+        let timerText = "";
+        if (status === "fed" && a.feedDeadline) timerText = fmtHMS(Math.max(0, new Date(a.feedDeadline).getTime() - n));
+        else if (status === "hungry" && a.graceDeadline) timerText = `⚠️ ${fmtHMS(Math.max(0, new Date(a.graceDeadline).getTime() - n))}`;
+        else if (status === "sick") timerText = "مريض";
+        const mark = (
+          <View style={{ position: "absolute", left: w / 2 - 36, top: -42, zIndex: 10, alignItems: "center", minWidth: 72 }}>
+            <Text style={{ fontSize: 18 }}>{status === "sick" ? "🤒" : status === "hungry" ? "🍽️" : "💚"}</Text>
+            <View style={{ backgroundColor: status === "sick" ? "rgba(198,40,40,0.92)" : status === "hungry" ? "rgba(255,152,0,0.92)" : "rgba(255,255,255,0.92)", borderRadius: 8, paddingHorizontal: 5, paddingVertical: 2, borderWidth: 1, borderColor: "#fff" }}>
+              <Text style={{ fontSize: Math.max(9, 10 * sc), fontWeight: "900", color: status === "fed" ? "#2E8F25" : "#fff", textAlign: "center" }}>{timerText}</Text>
+            </View>
           </View>
-        ) : a.needsFeed ? (
-          <View style={{ position: "absolute", left: w / 2 - 14, top: -28, zIndex: 10, backgroundColor: "rgba(255,255,255,0.9)", borderRadius: 12, paddingHorizontal: 4 }}>
-            <Text style={{ fontSize: 18 }}>🍽️</Text>
-          </View>
-        ) : null;
-        const bubble = prod && !a.isSick ? <View style={{ position: "absolute", left: w / 2 - 15, top: -30 }}><Bob><Pressable onPress={() => doCollect(x, y - h * 0.9 / sc, prod.id)} hitSlop={10} style={s.bubble}><ProductArt type={prod.productType} size={24} /></Pressable></Bob></View> : null;
+        );
+        const bubble = prod && status === "fed" ? <View style={{ position: "absolute", left: w / 2 - 15, top: -30 }}><Bob><Pressable onPress={() => doCollect(x, y - h * 0.9 / sc, prod.id)} hitSlop={10} style={s.bubble}><ProductArt type={prod.productType} size={24} /></Pressable></Bob></View> : null;
         if (key === "bee") {
           out.push(<FlyingBee key={`a${a.id}`} cx={x} cy={y - 40} sc={sc} seed={i + 1} />);
-          if (prod && !a.isSick) out.push(<View key={`b${a.id}`} style={{ position: "absolute", left: x * sc - 15, top: (y - 120) * sc, zIndex: 9600 }}><Bob><Pressable onPress={() => doCollect(x, y - 120, prod.id)} hitSlop={10} style={s.bubble}><ProductArt type={prod.productType} size={24} /></Pressable></Bob></View>);
-          if (a.isSick || a.needsFeed) out.push(<View key={`s${a.id}`} style={{ position: "absolute", left: x * sc - 12, top: (y - 100) * sc, zIndex: 9601 }}>{sickMark}</View>);
+          if (prod && status === "fed") out.push(<View key={`b${a.id}`} style={{ position: "absolute", left: x * sc - 15, top: (y - 120) * sc, zIndex: 9600 }}><Bob><Pressable onPress={() => doCollect(x, y - 120, prod.id)} hitSlop={10} style={s.bubble}><ProductArt type={prod.productType} size={24} /></Pressable></Bob></View>);
+          out.push(<View key={`s${a.id}`} style={{ position: "absolute", left: x * sc - 36, top: (y - 130) * sc, zIndex: 9601 }}>{mark}</View>);
           return;
         }
         out.push(
           <View key={`a${a.id}`} style={{ position: "absolute", left: x * sc - w / 2, top: y * sc - h, width: w, height: h, zIndex: Math.round(y) }}>
             <WalkingAnimal type={key} w={w} h={h} sc={sc} home={[x, y]} area={key === "pig" ? WORLD.pen : WORLD.pasture} seed={a.id + i} onPress={() => setOpenCat(key)}>
-              {sickMark}
+              {mark}
               {bubble}
             </WalkingAnimal>
           </View>,
@@ -241,7 +369,7 @@ export default function FarmScreen() {
       );
     });
     return out;
-  }, [animals, pendingByAnimal, sc, chipScale]);
+  }, [animals, pendingByAnimal, sc, chipScale, fieldByType, tick, plant.isPending, harvest.isPending]);
 
   return (
     <ScreenContainer className="px-0" edges={["top", "left", "right"]}>
@@ -271,19 +399,29 @@ export default function FarmScreen() {
             const barX0 = 205, barX1 = 410;
             return (
               <>
-                {/* الشريط العلوي: عملات ذهبية | USDT في الوسط | حيوانات */}
-                <Pill {...G} x0={480} x1={640} value="" /><At {...G} src={IMG.coin} x={439} y={11} w={82} h={85} /><Num {...G} cx={562} value={fmt(coins)} />
-                <Plus {...G} src={IMG.plus} x={613} onPress={() => router.push({ pathname: "/(tabs)/assets", params: { deposit: "1" } } as never)} />
-                {/* رصيد USDT الحقيقي في منتصف الشريط */}
-                <Pill {...G} x0={720} x1={920} value="" />
-                <Text pointerEvents="none" style={{ position: "absolute", left: X(728), top: Y(22), width: 48 * u, height: 48 * u, lineHeight: 48 * u, textAlign: "center", fontSize: 34 * u, fontWeight: "900", color: "#26A17B", textShadowColor: "#fff", textShadowRadius: 2 }}>₮</Text>
-                <Num {...G} cx={830} value={fmt(usdtBal)} />
-                <Plus {...G} src={IMG.plus2} x={893} onPress={() => router.push({ pathname: "/(tabs)/assets", params: { deposit: "1" } } as never)} />
-                <Pill {...G} x0={1060} x1={1217} value="" /><At {...G} src={IMG.token} x={1020} y={12} w={84} h={82} /><Num {...G} cx={1143} value={String(animals.length)} />
+                {/* الشريط العلوي: عملات ذهبية | USDT واضح في الوسط | عدد الحيوانات */}
+                {/* عملات المزرعة */}
+                <Pill {...G} x0={455} x1={655} />
+                <At {...G} src={IMG.coin} x={420} y={11} w={72} h={75} />
+                <BalNum {...G} x={490} w={130} value={coinsText} />
+                <Plus {...G} src={IMG.plus} x={628} onPress={() => router.push({ pathname: "/(tabs)/assets", params: { deposit: "1" } } as never)} />
+                {/* USDT — مساحة أوسع حتى لا يُقصّ الرقم */}
+                <Pill {...G} x0={700} x1={980} />
+                <Text pointerEvents="none" style={{ position: "absolute", left: X(708), top: Y(28), width: 42 * u, height: 40 * u, lineHeight: 40 * u, textAlign: "center", fontSize: 26 * u, fontWeight: "900", color: "#26A17B" }}>₮</Text>
+                <BalNum {...G} x={748} w={180} value={usdtText} color="#1B7A58" />
+                <Plus {...G} src={IMG.plus2} x={948} onPress={() => router.push({ pathname: "/(tabs)/assets", params: { deposit: "1" } } as never)} />
+                {/* عدد الحيوانات */}
+                <Pill {...G} x0={1060} x1={1217} />
+                <At {...G} src={IMG.token} x={1020} y={12} w={84} h={82} />
+                <BalNum {...G} x={1095} w={90} value={String(animals.length)} />
                 <Plus {...G} src={IMG.plus3} x={1190} onPress={() => router.push("/(tabs)/store")} />
                 {sickCount > 0 ? (
-                  <View pointerEvents="none" style={{ position: "absolute", left: X(720), top: Y(78), width: 200 * u, alignItems: "center" }}>
-                    <Text style={{ fontSize: 16 * u, fontWeight: "900", color: "#C62828", backgroundColor: "rgba(255,255,255,0.85)", paddingHorizontal: 8 * u, borderRadius: 8 * u }}>🤒 مرضى: {sickCount} — ادعُ صديقاً للعلاج</Text>
+                  <View pointerEvents="none" style={{ position: "absolute", left: X(680), top: Y(82), maxWidth: 320 * u, alignItems: "center" }}>
+                    <Text style={{ fontSize: 15 * u, fontWeight: "900", color: "#C62828", backgroundColor: "rgba(255,255,255,0.9)", paddingHorizontal: 10 * u, borderRadius: 8 * u }}>🤒 مرضى: {sickCount} — ادعُ صديقاً يشتري حيواناً للعلاج</Text>
+                  </View>
+                ) : hungryCount > 0 ? (
+                  <View pointerEvents="none" style={{ position: "absolute", left: X(700), top: Y(82), maxWidth: 300 * u, alignItems: "center" }}>
+                    <Text style={{ fontSize: 15 * u, fontWeight: "900", color: "#E65100", backgroundColor: "rgba(255,255,255,0.9)", paddingHorizontal: 10 * u, borderRadius: 8 * u }}>🍽️ جائع: {hungryCount} — أطعم خلال المهلة</Text>
                   </View>
                 ) : null}
 
