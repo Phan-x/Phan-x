@@ -11,7 +11,8 @@ Before deploying the updated server, apply `drizzle/migrations/0002_farm_game.sq
 - `farm.catalog`: active animal catalog.
 - `farm.state`: the signed-in user's animals, due products, production history, and USDT wallet balance. Due products are materialized by the server using its clock.
 - `farm.buyAnimal`: atomically debits USDT, records a `farm_purchase` transaction, and creates the animal with its first production due in 24 hours.
-- `farm.collect`: atomically marks a pending product collected, credits USDT, advances that animal's next cycle by 24 hours, and records a `farm_earning` transaction. Repeated collection is rejected.
+- `farm.collect`: atomically marks a pending product collected and advances that animal's next cycle by 24 hours. The product is stored in the warehouse only — **no coins are credited on collect**. Repeated collection is rejected.
+- `farm.sell`: sells a quantity of one product type from the warehouse (collected and not yet sold). Deducts stock, credits farm coins (COIN), and records a `farm_earning` transaction.
 - `admin.farmOverview`: admin-only catalog/animal/production overview.
 - `admin.updateFarmAnimal`: admin-only price, daily rate, and active-state update.
 
@@ -19,7 +20,9 @@ Prices and production amounts are stored as PostgreSQL `numeric`; the daily prod
 
 ## Important release condition
 
-`farm.collect` credits the existing USDT wallet directly, as requested. This creates a real USDT-denominated liability and must not be enabled for public users until the operator has verified a sufficient, segregated reward reserve and the applicable legal/compliance requirements. The code does not independently verify off-chain reserve funds.
+Coins are only credited when the player **sells** products from the warehouse (`farm.sell`), not when collecting from animals. This still creates an in-game COIN liability; verify reserves and compliance before enabling for public users. The code does not independently verify off-chain reserve funds.
+
+On first boot after this change, any production that was already `collectedAt` (and thus previously paid under the old auto-credit flow) is backfilled with `soldAt = collectedAt` so it cannot be sold a second time.
 
 ## Scope not completed in this backend foundation
 
