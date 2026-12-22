@@ -110,7 +110,7 @@ export function PenScreen({ visible, cat, onCat, onClose, onStore, onTopUp }: Pr
 
   const collect = trpc.farm.collect.useMutation({
     onSuccess: async (r: any) => {
-      setToast({ ok: true, text: `تم جمع ${r.productName ?? "الإنتاج"}: +${Number(r.amount).toFixed(2)} عملة` });
+      setToast({ ok: true, text: `تم جمع ${r.productName ?? "الإنتاج"} → المخزن` });
       await Promise.all([utils.farm.state.invalidate(), utils.wallet.balances.invalidate(), utils.wallet.transactions.invalidate()]);
     },
     onError: (e) => setToast({ ok: false, text: `تعذر الجمع: ${e.message}` }),
@@ -124,7 +124,7 @@ export function PenScreen({ visible, cat, onCat, onClose, onStore, onTopUp }: Pr
   const animals: any[] = state.data?.animals ?? [];
   const productions: any[] = state.data?.productions ?? [];
   const wallet = Number(state.data?.wallet ?? 0);
-  const usdt = Number((balances.data ?? []).find((b: any) => b.currency === "USDT")?.amount ?? 0);
+  const usdt = Number(state.data?.usdt ?? (balances.data ?? []).find((b: any) => b.currency === "USDT")?.amount ?? 0);
   const level = 1 + Math.floor(animals.length / 3);
   const progress = animals.length % 3;
   const pendingByAnimal = useMemo(() => new Map(productions.filter((p) => !p.collectedAt).map((p) => [p.animalId, p])), [productions]);
@@ -240,16 +240,17 @@ export function PenScreen({ visible, cat, onCat, onClose, onStore, onTopUp }: Pr
             {list.map((a) => {
               const prod = pendingByAnimal.get(a.id);
               const rem = new Date(a.nextProductionAt).getTime() - now;
-              const ready = !!prod;
+              const sick = !!a.isSick;
+              const ready = !!prod && !sick;
               const inFlight = !!prod && busy.has(prod.id);
               const remH = Math.floor(Math.max(0, rem) / 3600000), remM = Math.floor((Math.max(0, rem) % 3600000) / 60000);
               return (
-                <View key={a.id} style={[s.row, { minHeight: rowH, borderRadius: f(30, 14), backgroundColor: theme.card, borderColor: theme.cardEdge, paddingHorizontal: f(18, 8), gap: f(14, 6) }]}>
+                <View key={a.id} style={[s.row, { minHeight: rowH, borderRadius: f(30, 14), backgroundColor: theme.card, borderColor: sick ? "#E57373" : theme.cardEdge, paddingHorizontal: f(18, 8), gap: f(14, 6) }]}>
                   {/* حالة الإنتاج (يسار) */}
-                  <View style={[s.status, ready ? s.statusReady : s.statusBusy, { minWidth: f(180, 78), paddingVertical: f(10, 5), borderRadius: f(22, 10) }]}>
-                    {ready ? <Text style={[s.statusText, { fontSize: f(32, 13), color: "#6B6B6B" }]}>جاهزة</Text> : (
+                  <View style={[s.status, sick ? { backgroundColor: "#FFCDD2" } : ready ? s.statusReady : s.statusBusy, { minWidth: f(180, 78), paddingVertical: f(10, 5), borderRadius: f(22, 10) }]}>
+                    {sick ? <Text style={[s.statusText, { fontSize: f(28, 12), color: "#C62828" }]}>🤒 مريض</Text> : ready ? <Text style={[s.statusText, { fontSize: f(32, 13), color: "#6B6B6B" }]}>جاهزة</Text> : (
                       <>
-                        <Text style={[s.statusLabel, { fontSize: f(26, 10.5) }]}>قيد الإنتاج</Text>
+                        <Text style={[s.statusLabel, { fontSize: f(26, 10.5) }]}>{a.needsFeed ? "يحتاج طعاماً" : "قيد الإنتاج"}</Text>
                         <View style={s.timerRow}><Image source={IMG.clock} resizeMode="contain" style={{ width: f(30, 13), height: f(30, 13) }} /><Text style={[s.statusText, { fontSize: f(32, 13) }]}>{hms(rem)}</Text></View>
                       </>
                     )}
@@ -267,10 +268,12 @@ export function PenScreen({ visible, cat, onCat, onClose, onStore, onTopUp }: Pr
                   {/* الاسم والحالة */}
                   <View style={{ flex: 1, alignItems: "center", gap: f(8, 3) }}>
                     <Text style={[s.rowTitle, { fontSize: f(36, 14) }]} numberOfLines={2}>{a.displayName} #{a.id}</Text>
-                    {ready ? (
+                    {sick ? (
+                      <View style={s.metaRow}><Text style={[s.metaText, { fontSize: f(24, 11), color: "#C62828" }]}>ادعُ صديقاً يشتري حيواناً للعلاج</Text></View>
+                    ) : ready ? (
                       <View style={s.metaRow}><Text style={[s.metaText, { fontSize: f(26, 11), color: "#2E8F25" }]}>جاهزة للجمع</Text><Image source={IMG.check} resizeMode="contain" style={{ width: f(36, 15), height: f(36, 15) }} /></View>
                     ) : (
-                      <View style={s.metaRow}><Text style={[s.metaText, { fontSize: f(26, 11) }]} numberOfLines={1}>{rem > 0 ? `الإنتاج بعد ${remH} س، ${remM} د` : "جارٍ التحديث…"}</Text><Image source={IMG.clock} resizeMode="contain" style={{ width: f(30, 13), height: f(30, 13) }} /></View>
+                      <View style={s.metaRow}><Text style={[s.metaText, { fontSize: f(26, 11) }]} numberOfLines={1}>{a.needsFeed ? "أطعم من المخزن" : rem > 0 ? `الإنتاج بعد ${remH} س، ${remM} د` : "جارٍ التحديث…"}</Text><Image source={IMG.clock} resizeMode="contain" style={{ width: f(30, 13), height: f(30, 13) }} /></View>
                     )}
                   </View>
 
@@ -289,7 +292,7 @@ export function PenScreen({ visible, cat, onCat, onClose, onStore, onTopUp }: Pr
                       <>
                         <View style={{ flex: 1, alignItems: "center" }}>
                           <Text style={[s.collectText, { fontSize: f(34, 13) }]} numberOfLines={1} adjustsFontSizeToFit>جمع {a.productName}</Text>
-                          {prod ? <Text style={[s.collectSub, { fontSize: f(22, 10) }]} numberOfLines={1}>+{Number(prod.amount).toFixed(2)} عملة</Text> : null}
+                          {prod ? <Text style={[s.collectSub, { fontSize: f(22, 10) }]} numberOfLines={1}>→ المخزن</Text> : null}
                         </View>
                         <Image source={IMG.bag} resizeMode="contain" style={{ width: f(80, 28), height: f(80, 28) }} />
                       </>
