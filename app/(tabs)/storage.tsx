@@ -97,18 +97,24 @@ export default function FarmStorage() {
   const state = trpc.farm.state.useQuery(undefined, { enabled: !!user, refetchInterval: 15000, refetchOnWindowFocus: true });
   const balances = trpc.wallet.balances.useQuery(undefined, { enabled: !!user, refetchInterval: 30000 });
   const sell = trpc.farm.sell.useMutation({
-    onSuccess: async (r: any) => {
+    onSuccess: async () => {
       await Promise.all([utils.farm.state.invalidate(), utils.wallet.balances.invalidate(), utils.wallet.transactions.invalidate()]);
     },
   });
+  const plant = trpc.farm.plantCrop.useMutation({ onSuccess: () => utils.farm.state.invalidate() });
+  const harvest = trpc.farm.harvestCrop.useMutation({ onSuccess: () => utils.farm.state.invalidate() });
+  const feed = trpc.farm.feedAnimal.useMutation({ onSuccess: () => utils.farm.state.invalidate() });
 
   const [tab, setTab] = useState<TabKey>("products");
   const [box, setBox] = useState({ w: 800, h: 500 });
+  const [feedAnimalId, setFeedAnimalId] = useState<number | null>(null);
 
   const animals: any[] = state.data?.animals ?? [];
   const rows: any[] = state.data?.productions ?? [];
+  const cropStock: any[] = state.data?.crops?.stock ?? [];
+  const cropFields: any[] = state.data?.crops?.fields ?? [];
   const wallet = Number(state.data?.wallet ?? 0);
-  const usdt = Number((balances.data ?? []).find((b: any) => b.currency === "USDT")?.amount ?? 0);
+  const usdt = Number(state.data?.usdt ?? (balances.data ?? []).find((b: any) => b.currency === "USDT")?.amount ?? 0);
   const level = 1 + Math.floor(animals.length / 3);
   const progress = animals.length % 3;
 
@@ -184,7 +190,12 @@ export default function FarmStorage() {
           </View>
         </View>
         <HudPill icon={IMG.coin} value={short(wallet)} width={pillW} onPlus={() => router.push({ pathname: "/(tabs)/assets", params: { deposit: "1" } } as never)} />
-        <HudPill icon={IMG.usdt} value={short(usdt)} width={pillW} onPlus={() => router.push({ pathname: "/(tabs)/assets", params: { deposit: "1" } } as never)} />
+        <View style={[s.pill, { width: pillW }]}>
+          <Image source={IMG.pill} resizeMode="stretch" style={StyleSheet.absoluteFill} />
+          <Text style={{ fontSize: 18, fontWeight: "900", color: "#26A17B", marginLeft: 6 }}>₮</Text>
+          <Text style={s.pillText} numberOfLines={1} adjustsFontSizeToFit>{short(usdt)}</Text>
+          <Pressable onPress={() => router.push({ pathname: "/(tabs)/assets", params: { deposit: "1" } } as never)} hitSlop={6} style={s.pillPlus}><Image source={IMG.plus} resizeMode="stretch" style={{ width: "100%", height: "100%" }} /></Pressable>
+        </View>
         <View style={{ flex: 1 }} />
         <Pressable onPress={() => router.replace("/(tabs)")} accessibilityRole="button" accessibilityLabel="إغلاق المخزن والعودة إلى المزرعة" hitSlop={8} style={({ pressed }) => [{ width: closeS, height: closeS, marginTop: 4 }, pressed && { transform: [{ scale: 0.92 }] }]}>
           <Image source={IMG.close} resizeMode="contain" style={{ width: "100%", height: "100%" }} />
@@ -293,10 +304,80 @@ export default function FarmStorage() {
               )
             ) : null}
 
-            {tab !== "products" ? (
+            {tab === "crops" && !loading ? (
+              <View style={{ gap: f(16, 10) }}>
+                <Text style={[s.logTitle, { fontSize: f(32, 14) }]}>الحقول (دورة 10 ساعات)</Text>
+                <View style={[s.grid, { gap }]}>
+                  {cropFields.map((field: any) => {
+                    const src = (IMG as any)[field.cropType] ?? IMG.wheat;
+                    const busy = plant.isPending || harvest.isPending;
+                    return (
+                      <View key={field.cropType} style={[s.card, { width: cardW, borderRadius: cf(30, 14), padding: cf(12, 8), gap: cf(6, 3) }]}>
+                        <Text style={[s.cardName, { fontSize: cf(28, 12) }]} numberOfLines={1}>{field.cropName}</Text>
+                        <Image source={src} resizeMode="contain" style={{ width: art * 0.7, height: art * 0.7 }} />
+                        <Text style={[s.cardSub, { fontSize: cf(20, 10) }]}>
+                          {field.status === "ready" ? "جاهز للحصاد!" : field.status === "growing" ? `ينمو…` : "حقل فارغ"}
+                        </Text>
+                        {field.status === "empty" ? (
+                          <Pressable disabled={busy} onPress={() => plant.mutate({ cropType: field.cropType })} style={[s.sellBtn, { borderRadius: cf(16, 8), paddingVertical: cf(10, 6), opacity: busy ? 0.6 : 1 }]}>
+                            <Text style={[s.sellBtnText, { fontSize: cf(24, 11) }]}>زراعة</Text>
+                          </Pressable>
+                        ) : null}
+                        {field.status === "ready" ? (
+                          <Pressable disabled={busy} onPress={() => harvest.mutate({ cropType: field.cropType })} style={[s.sellBtn, { borderRadius: cf(16, 8), paddingVertical: cf(10, 6), backgroundColor: "#E58A2F", borderColor: "#B4641A", opacity: busy ? 0.6 : 1 }]}>
+                            <Text style={[s.sellBtnText, { fontSize: cf(24, 11) }]}>حصاد (+{state.data?.crops?.harvestYield ?? 3})</Text>
+                          </Pressable>
+                        ) : null}
+                      </View>
+                    );
+                  })}
+                </View>
+                <Text style={[s.logTitle, { fontSize: f(32, 14) }]}>مخزون الطعام (لإطعام الحيوانات)</Text>
+                <View style={[s.grid, { gap }]}>
+                  {cropStock.map((c: any) => {
+                    const src = (IMG as any)[c.cropType] ?? IMG.wheat;
+                    return (
+                      <View key={c.cropType} style={[s.card, { width: cardW, borderRadius: cf(30, 14), padding: cf(12, 8), gap: cf(4, 2) }]}>
+                        <Text style={[s.cardName, { fontSize: cf(28, 12) }]}>{c.cropName}</Text>
+                        <Image source={src} resizeMode="contain" style={{ width: art * 0.55, height: art * 0.55 }} />
+                        <View style={[s.qty, { borderRadius: cf(20, 10), paddingHorizontal: cf(20, 8) }]}><Text style={[s.qtyText, { fontSize: cf(28, 13) }]}>{c.quantity}</Text></View>
+                      </View>
+                    );
+                  })}
+                </View>
+                <Text style={[s.logTitle, { fontSize: f(32, 14) }]}>إطعام الحيوانات</Text>
+                <Text style={[s.cardSub, { fontSize: f(22, 11), textAlign: "right" }]}>اختر حيواناً ثم نوع الطعام. المريض لا يُشفى بالطعام — ادعُ صديقاً يشتري حيواناً.</Text>
+                {(animals as any[]).map((a) => (
+                  <View key={a.id} style={[s.logRow, { borderRadius: f(16, 8), flexWrap: "wrap" }]}>
+                    <Text style={[s.logName, { fontSize: f(26, 12) }]}>{a.displayName} {a.isSick ? "🤒" : a.needsFeed ? "🍽️" : "✅"}</Text>
+                    <View style={{ flex: 1 }} />
+                    {a.isSick ? (
+                      <Text style={{ color: "#C62828", fontWeight: "800", fontSize: f(22, 11) }}>مريض — ادعُ صديقاً</Text>
+                    ) : (
+                      cropStock.filter((c: any) => c.quantity > 0).slice(0, 3).map((c: any) => (
+                        <Pressable
+                          key={c.cropType}
+                          disabled={feed.isPending}
+                          onPress={() => feed.mutate({ animalId: a.id, cropType: c.cropType })}
+                          style={[s.sellBtn, { borderRadius: 10, paddingVertical: 6, paddingHorizontal: 8, marginLeft: 4 }]}
+                        >
+                          <Text style={[s.sellBtnText, { fontSize: f(20, 10) }]}>إطعام {c.cropName}</Text>
+                        </Pressable>
+                      ))
+                    )}
+                    {!a.isSick && cropStock.every((c: any) => c.quantity <= 0) ? (
+                      <Text style={{ color: "#8A7A58", fontSize: f(20, 10) }}>لا طعام — ازرع واحصد</Text>
+                    ) : null}
+                  </View>
+                ))}
+                {!animals.length ? <Text style={s.emptyText}>لا حيوانات بعد. اشترِ من المتجر أولاً.</Text> : null}
+              </View>
+            ) : null}
+
+            {tab !== "products" && tab !== "crops" ? (
               <View style={s.empty}>
                 <View style={s.soonRow}>
-                  {[IMG.wheat, IMG.corn, IMG.tomato, IMG.potato, IMG.lettuce].map((src, i) => <Image key={i} source={src} resizeMode="contain" style={{ width: 54, height: 54, opacity: tab === "crops" ? 0.35 : 0 }} />)}
+                  {[IMG.wheat, IMG.corn, IMG.tomato, IMG.potato, IMG.lettuce].map((src, i) => <Image key={i} source={src} resizeMode="contain" style={{ width: 54, height: 54, opacity: 0 }} />)}
                 </View>
                 <Text style={s.emptyTitle}>قريباً</Text>
                 <Text style={s.emptyText}>لا توجد عناصر في قسم «{cur.hint}» حالياً.</Text>
