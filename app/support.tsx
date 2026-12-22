@@ -103,11 +103,16 @@ export default function SupportScreen() {
             <View style={s.grid}>
               {list.map((f) => (
                 <Pressable key={f.q} accessibilityRole="button" onPress={() => setActive(f)} style={({ pressed }) => [s.card, { width: two ? (W - 8) / 2 : W }, pressed && s.pressed]}>
-                  <Image source={A.l} style={{ width: 74, height: 64 }} resizeMode="stretch" />
-                  <Image source={A.m} style={{ position: "absolute", left: 73, right: 28, height: 64, width: undefined }} resizeMode="stretch" />
-                  <Text style={s.q}>{f.q}</Text>
-                  <Image source={f.icon!} style={{ width: 44, height: 44, marginRight: 6, zIndex: 1 }} resizeMode="contain" />
-                  <Image source={A.r} style={{ width: 28, height: 64, position: "absolute", right: 0, zIndex: 0 }} resizeMode="stretch" />
+                  <View style={s.cardRow}>
+                    <Image source={A.l} style={s.capL} resizeMode="stretch" />
+                    <Image source={A.m} style={s.capM} resizeMode="stretch" />
+                    <Image source={A.r} style={s.capR} resizeMode="stretch" />
+                  </View>
+                  <View style={s.cardContent} pointerEvents="none">
+                    <View style={{ width: 74 }} />
+                    <Text style={s.q}>{f.q}</Text>
+                    <Image source={f.icon!} style={s.icon} resizeMode="contain" />
+                  </View>
                 </Pressable>
               ))}
             </View>
@@ -163,8 +168,12 @@ const s = StyleSheet.create({
   h2: { color: "#4A2508", fontWeight: "900", textAlign: "center", writingDirection: "rtl" },
   p: { color: "#5C3716", fontWeight: "600", textAlign: "center", writingDirection: "rtl" },
   grid: { width: "100%", flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  card: { flexDirection: "row", alignItems: "center", minHeight: 64 },
-  q: { flex: 1, zIndex: 1, color: "#4A2508", fontSize: 15, fontWeight: "900", textAlign: "center", writingDirection: "rtl" },
+  card: { height: 64 },
+  cardRow: { position: "absolute", left: 0, right: 0, top: 0, bottom: 0, flexDirection: "row" },
+  capL: { width: 74, height: 64 }, capM: { flex: 1, height: 64 }, capR: { width: 28, height: 64 },
+  cardContent: { position: "absolute", left: 0, right: 0, top: 0, bottom: 0, flexDirection: "row", alignItems: "center" },
+  icon: { width: 46, height: 46, marginRight: 8 },
+  q: { flex: 1, paddingHorizontal: 4, color: "#4A2508", fontSize: 15, fontWeight: "900", textAlign: "center", writingDirection: "rtl" },
   pressed: { opacity: 0.75, transform: [{ scale: 0.98 }] },
   green: { flexDirection: "row", gap: 8, alignSelf: "center", minHeight: 50, paddingHorizontal: 30, borderRadius: 25, backgroundColor: "#2E9E2A", borderWidth: 2, borderColor: "#A6E36B", alignItems: "center", justifyContent: "center" },
   greenText: { color: "#fff", fontSize: 17, fontWeight: "900" },
