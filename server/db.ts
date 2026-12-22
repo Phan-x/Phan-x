@@ -22,6 +22,9 @@ import {
   depositRequests,
   farmAnimalCatalog,
   farmAnimals,
+  farmCropFields,
+  farmCropStock,
+  farmCureGrants,
   farmProductions,
   notificationReads,
   notifications,
@@ -2859,6 +2862,23 @@ export async function rejectWithdrawal(
 const FARM_CURRENCY = "COIN"; // عملات المزرعة: داخل اللعبة فقط، غير قابلة للسحب
 export const COINS_PER_USDT = 100n; // سعر ثابت: 1 USDT = 100 عملة مزرعة
 const FARM_CYCLE_MS = 24 * 60 * 60 * 1000;
+/** دورة الإطعام والمرض: 10 ساعات */
+const FEED_CYCLE_MS = 10 * 60 * 60 * 1000;
+/** دورة نمو المحاصيل: 10 ساعات */
+const CROP_GROW_MS = 10 * 60 * 60 * 1000;
+/** كمية المحصول عند الحصاد */
+const CROP_HARVEST_YIELD = 3;
+/** كمية الطعام المستهلكة لإطعام حيوان واحد */
+const FEED_COST = 1;
+export const CROP_TYPES = ["wheat", "corn", "tomato", "potato", "lettuce"] as const;
+export type CropType = (typeof CROP_TYPES)[number];
+const CROP_NAMES: Record<string, string> = {
+  wheat: "قمح",
+  corn: "ذرة",
+  tomato: "طماطم",
+  potato: "بطاطا",
+  lettuce: "خس",
+};
 
 // Multiply PostgreSQL numeric strings without converting money to binary floats.
 function multiplyDecimalsTo8(value: string, rate: string): string {
@@ -2917,6 +2937,17 @@ const FARM_DDL: string[] = [
   `ALTER TABLE farm_productions ADD COLUMN IF NOT EXISTS "soldAt" TIMESTAMP`,
   // المنتجات التي جُمعت سابقاً (قبل نظام المخزن) اعتُبرت مبيعة مسبقاً حتى لا تُباع مرتين — يُنفَّذ مرة واحدة عند الإقلاع
   `UPDATE farm_productions SET "soldAt" = "collectedAt" WHERE "collectedAt" IS NOT NULL AND "soldAt" IS NULL`,
+  // إطعام / مرض الحيوانات
+  `ALTER TABLE farm_animals ADD COLUMN IF NOT EXISTS "lastFedAt" TIMESTAMP`,
+  `ALTER TABLE farm_animals ADD COLUMN IF NOT EXISTS "sickAt" TIMESTAMP`,
+  `UPDATE farm_animals SET "lastFedAt" = "purchasedAt" WHERE "lastFedAt" IS NULL`,
+  // محاصيل: مخزون + حقول زراعة
+  `CREATE TABLE IF NOT EXISTS farm_crop_stock (id SERIAL PRIMARY KEY, "userId" INTEGER NOT NULL, "cropType" VARCHAR(32) NOT NULL, quantity INTEGER NOT NULL DEFAULT 0, UNIQUE ("userId", "cropType"))`,
+  `CREATE INDEX IF NOT EXISTS farm_crop_stock_user_idx ON farm_crop_stock ("userId")`,
+  `CREATE TABLE IF NOT EXISTS farm_crop_fields (id SERIAL PRIMARY KEY, "userId" INTEGER NOT NULL, "cropType" VARCHAR(32) NOT NULL, "plantedAt" TIMESTAMP, "readyAt" TIMESTAMP, UNIQUE ("userId", "cropType"))`,
+  `CREATE INDEX IF NOT EXISTS farm_crop_fields_user_idx ON farm_crop_fields ("userId")`,
+  // علاج بالإحالة: صديق مدعو اشترى أول حيوان → يُعالج مرضى المدعو (مرة واحدة لكل صديق)
+  `CREATE TABLE IF NOT EXISTS farm_cure_grants ("userId" INTEGER NOT NULL, "sourceUserId" INTEGER NOT NULL, "createdAt" TIMESTAMP NOT NULL DEFAULT NOW(), PRIMARY KEY ("userId", "sourceUserId"))`,
   `INSERT INTO farm_animal_catalog ("animalKey", "animalType", tier, "displayName", "productType", "productName", price, "dailyRate") VALUES
    ('chicken_1','chicken',1,'الدجاجة الأولى','egg','بيضة',50,0.035),
    ('chicken_2','chicken',2,'الدجاجة الثانية','egg','بيضة',75,0.035),
@@ -2959,14 +2990,33 @@ export async function getFarmCatalog() {
   return db.select().from(farmAnimalCatalog).where(eq(farmAnimalCatalog.active, true)).orderBy(farmAnimalCatalog.price);
 }
 
+/** يضمن وجود صفوف حقول المحاصيل والمخزون للمستخدم */
+async function ensureUserCropRows(tx: any, userId: number) {
+  for (const cropType of CROP_TYPES) {
+    await tx.execute(sql`INSERT INTO farm_crop_fields ("userId", "cropType") VALUES (${userId}, ${cropType}) ON CONFLICT ("userId", "cropType") DO NOTHING`);
+    await tx.execute(sql`INSERT INTO farm_crop_stock ("userId", "cropType", quantity) VALUES (${userId}, ${cropType}, 0) ON CONFLICT ("userId", "cropType") DO NOTHING`);
+  }
+}
+
 export async function getFarmState(userId: number) {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
   await ensureFarmSchema(db);
   const now = new Date();
   await db.transaction(async (tx) => {
+    await ensureUserCropRows(tx, userId);
     const owned = await tx.select().from(farmAnimals).where(and(eq(farmAnimals.userId, userId), eq(farmAnimals.active, true)));
     for (const animal of owned) {
+      const lastFed = animal.lastFedAt ? new Date(animal.lastFedAt).getTime() : 0;
+      const isSick = !!animal.sickAt;
+      // مرض تلقائي إن مرّت 10 ساعات دون إطعام
+      if (!isSick && lastFed > 0 && now.getTime() - lastFed >= FEED_CYCLE_MS) {
+        await tx.update(farmAnimals).set({ sickAt: now }).where(eq(farmAnimals.id, animal.id));
+        continue; // مريض → لا إنتاج
+      }
+      if (isSick) continue;
+      // لا إنتاج إن لم يُطعم خلال النافذة الحالية
+      if (!lastFed || now.getTime() - lastFed >= FEED_CYCLE_MS) continue;
       if (animal.nextProductionAt.getTime() > now.getTime()) continue;
       const pending = await tx.select({ id: farmProductions.id }).from(farmProductions).where(and(eq(farmProductions.animalId, animal.id), sql`${farmProductions.collectedAt} IS NULL`)).limit(1);
       if (pending.length) continue;
@@ -2974,13 +3024,73 @@ export async function getFarmState(userId: number) {
       await tx.insert(farmProductions).values({ userId, animalId: animal.id, productType: animal.productType, productName: animal.productName, amount, producedAt: now }).onConflictDoNothing();
     }
   });
-  const [catalog, animals, productions, balances] = await Promise.all([
+  const [catalog, animals, productions, balances, cropStock, cropFields] = await Promise.all([
     getFarmCatalog(),
     db.select().from(farmAnimals).where(and(eq(farmAnimals.userId, userId), eq(farmAnimals.active, true))).orderBy(desc(farmAnimals.purchasedAt)),
     db.select().from(farmProductions).where(eq(farmProductions.userId, userId)).orderBy(desc(farmProductions.producedAt)),
     getWalletBalances(userId),
+    db.select().from(farmCropStock).where(eq(farmCropStock.userId, userId)),
+    db.select().from(farmCropFields).where(eq(farmCropFields.userId, userId)),
   ]);
-  return { catalog, animals, productions, wallet: balances.find((b) => b.currency === FARM_CURRENCY)?.amount ?? "0" };
+  const animalsView = animals.map((a) => {
+    const lastFed = a.lastFedAt ? new Date(a.lastFedAt).getTime() : 0;
+    const sick = !!a.sickAt;
+    const needsFeed = !sick && (!lastFed || now.getTime() - lastFed >= FEED_CYCLE_MS * 0.8);
+    const feedDeadline = lastFed ? new Date(lastFed + FEED_CYCLE_MS).toISOString() : null;
+    return {
+      ...a,
+      isSick: sick,
+      needsFeed,
+      feedDeadline,
+      canProduce: !sick && lastFed > 0 && now.getTime() - lastFed < FEED_CYCLE_MS,
+    };
+  });
+  const fieldsView = cropFields.map((f) => {
+    const ready = f.readyAt && new Date(f.readyAt).getTime() <= now.getTime();
+    const growing = !!f.plantedAt && !!f.readyAt && !ready;
+    return {
+      ...f,
+      cropName: CROP_NAMES[f.cropType] ?? f.cropType,
+      status: ready ? "ready" : growing ? "growing" : "empty",
+      readyAt: f.readyAt ? new Date(f.readyAt).toISOString() : null,
+    };
+  });
+  const stockView = CROP_TYPES.map((t) => {
+    const row = cropStock.find((s) => s.cropType === t);
+    return { cropType: t, cropName: CROP_NAMES[t], quantity: row?.quantity ?? 0 };
+  });
+  return {
+    catalog,
+    animals: animalsView,
+    productions,
+    wallet: balances.find((b) => b.currency === FARM_CURRENCY)?.amount ?? "0",
+    usdt: balances.find((b) => b.currency === "USDT")?.amount ?? "0",
+    crops: { stock: stockView, fields: fieldsView, growMs: CROP_GROW_MS, feedMs: FEED_CYCLE_MS, feedCost: FEED_COST, harvestYield: CROP_HARVEST_YIELD },
+    now: now.toISOString(),
+  };
+}
+
+/** علاج حيوانات المدعِي عند شراء الصديق المدعو لأول حيوان */
+async function cureReferrerSickAnimalsOnFirstPurchase(tx: any, buyerId: number, animalId: number) {
+  try {
+    const u = (await tx.select({ referredById: users.referredById }).from(users).where(eq(users.id, buyerId)).limit(1))[0];
+    const referrerId = u?.referredById;
+    if (!referrerId || referrerId === buyerId) return { cured: 0, reason: "no_referrer" };
+    const prior = await tx.select({ id: farmAnimals.id }).from(farmAnimals).where(and(eq(farmAnimals.userId, buyerId), sql`${farmAnimals.id} <> ${animalId}`)).limit(1);
+    if (prior.length) return { cured: 0, reason: "not_first_animal" };
+    const ins = await tx.insert(farmCureGrants).values({ userId: referrerId, sourceUserId: buyerId }).onConflictDoNothing().returning();
+    if (!ins.length) return { cured: 0, reason: "already_granted" };
+    const now = new Date();
+    const cured = await tx
+      .update(farmAnimals)
+      .set({ sickAt: null, lastFedAt: now })
+      .where(and(eq(farmAnimals.userId, referrerId), eq(farmAnimals.active, true), sql`${farmAnimals.sickAt} IS NOT NULL`))
+      .returning({ id: farmAnimals.id });
+    return { cured: cured.length, reason: "ok" };
+  } catch (e) {
+    console.error("[farm] cure grant failed:", e instanceof Error ? e.message : e);
+    return { cured: 0, reason: "error" };
+  }
 }
 
 export async function buyFarmAnimal(userId: number, catalogId: number) {
@@ -2994,11 +3104,107 @@ export async function buyFarmAnimal(userId: number, catalogId: number) {
     const debited = await tx.update(walletBalances).set({ amount: sql`${walletBalances.amount} - ${item.price}`, updatedAt: new Date() }).where(and(eq(walletBalances.userId, userId), eq(walletBalances.currency, FARM_CURRENCY), gte(walletBalances.amount, item.price))).returning({ id: walletBalances.id });
     if (!debited.length) throw new TRPCError({ code: "BAD_REQUEST", message: "رصيد عملات المزرعة غير كافٍ لشراء هذا الحيوان" });
     const now = new Date();
-    const animal = (await tx.insert(farmAnimals).values({ userId, catalogId: item.id, animalKey: item.animalKey, animalType: item.animalType, displayName: item.displayName, productType: item.productType, productName: item.productName, purchasePrice: item.price, dailyRate: item.dailyRate, purchasedAt: now, nextProductionAt: new Date(now.getTime() + FARM_CYCLE_MS) }).returning())[0];
+    const animal = (await tx.insert(farmAnimals).values({
+      userId,
+      catalogId: item.id,
+      animalKey: item.animalKey,
+      animalType: item.animalType,
+      displayName: item.displayName,
+      productType: item.productType,
+      productName: item.productName,
+      purchasePrice: item.price,
+      dailyRate: item.dailyRate,
+      purchasedAt: now,
+      nextProductionAt: new Date(now.getTime() + FARM_CYCLE_MS),
+      lastFedAt: now,
+      sickAt: null,
+    }).returning())[0];
     await tx.insert(transactions).values({ transactionId: `FBUY-${randomUUID().replace(/-/g, "")}`, userId, type: "farm_purchase", amount: item.price, currency: FARM_CURRENCY, status: "completed" });
-    // عجلة الحظ: أول حيوان يشتريه صديق مدعو = دورة مجانية لصاحب رابط الدعوة (لا تُفشل الشراء عند الخطأ)
+    // عجلة الحظ: أول حيوان يشتريه صديق مدعو = دورة مجانية لصاحب رابط الدعوة
     await grantReferralSpinOnFirstAnimal(tx, { userId, animalId: animal.id });
-    return { success: true, animal };
+    // علاج حيوانات المدعِي إن كان هذا أول حيوان للصديق المدعو
+    const cure = await cureReferrerSickAnimalsOnFirstPurchase(tx, userId, animal.id);
+    return { success: true, animal, cure };
+  });
+}
+
+/** زراعة محصول في حقل فارغ — يصبح جاهزاً بعد 10 ساعات */
+export async function plantCrop(userId: number, cropType: string) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  if (!CROP_TYPES.includes(cropType as CropType)) throw new TRPCError({ code: "BAD_REQUEST", message: "نوع المحصول غير معروف" });
+  await ensureFarmSchema(db);
+  return db.transaction(async (tx) => {
+    await ensureUserCropRows(tx, userId);
+    const field = (await tx.select().from(farmCropFields).where(and(eq(farmCropFields.userId, userId), eq(farmCropFields.cropType, cropType))).limit(1))[0];
+    if (!field) throw new TRPCError({ code: "BAD_REQUEST", message: "الحقل غير موجود" });
+    const now = new Date();
+    if (field.plantedAt && field.readyAt && new Date(field.readyAt).getTime() > now.getTime()) {
+      throw new TRPCError({ code: "BAD_REQUEST", message: "المحصول ما زال ينمو" });
+    }
+    if (field.plantedAt && field.readyAt && new Date(field.readyAt).getTime() <= now.getTime()) {
+      throw new TRPCError({ code: "BAD_REQUEST", message: "احصد المحصول أولاً قبل الزراعة من جديد" });
+    }
+    const readyAt = new Date(now.getTime() + CROP_GROW_MS);
+    await tx.update(farmCropFields).set({ plantedAt: now, readyAt }).where(eq(farmCropFields.id, field.id));
+    return { success: true, cropType, cropName: CROP_NAMES[cropType], readyAt: readyAt.toISOString() };
+  });
+}
+
+/** حصاد محصول جاهز → يُضاف إلى مخزون الطعام */
+export async function harvestCrop(userId: number, cropType: string) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  if (!CROP_TYPES.includes(cropType as CropType)) throw new TRPCError({ code: "BAD_REQUEST", message: "نوع المحصول غير معروف" });
+  await ensureFarmSchema(db);
+  return db.transaction(async (tx) => {
+    await ensureUserCropRows(tx, userId);
+    const field = (await tx.select().from(farmCropFields).where(and(eq(farmCropFields.userId, userId), eq(farmCropFields.cropType, cropType))).limit(1))[0];
+    if (!field?.readyAt || new Date(field.readyAt).getTime() > Date.now()) {
+      throw new TRPCError({ code: "BAD_REQUEST", message: "المحصول غير جاهز للحصاد بعد" });
+    }
+    await tx.update(farmCropFields).set({ plantedAt: null, readyAt: null }).where(eq(farmCropFields.id, field.id));
+    const stock = (await tx.select().from(farmCropStock).where(and(eq(farmCropStock.userId, userId), eq(farmCropStock.cropType, cropType))).limit(1))[0];
+    if (stock) {
+      await tx.update(farmCropStock).set({ quantity: sql`${farmCropStock.quantity} + ${CROP_HARVEST_YIELD}` }).where(eq(farmCropStock.id, stock.id));
+    } else {
+      await tx.insert(farmCropStock).values({ userId, cropType, quantity: CROP_HARVEST_YIELD });
+    }
+    return { success: true, cropType, cropName: CROP_NAMES[cropType], harvested: CROP_HARVEST_YIELD };
+  });
+}
+
+/** إطعام حيوان: يخصم محصولاً من المخزن ويحدّث lastFedAt. لا يعالج المرض. */
+export async function feedFarmAnimal(userId: number, animalId: number, cropType: string) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  if (!CROP_TYPES.includes(cropType as CropType)) throw new TRPCError({ code: "BAD_REQUEST", message: "نوع الطعام غير معروف" });
+  await ensureFarmSchema(db);
+  return db.transaction(async (tx) => {
+    const animal = (await tx.select().from(farmAnimals).where(and(eq(farmAnimals.id, animalId), eq(farmAnimals.userId, userId), eq(farmAnimals.active, true))).limit(1))[0];
+    if (!animal) throw new TRPCError({ code: "BAD_REQUEST", message: "الحيوان غير موجود" });
+    if (animal.sickAt) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: "الحيوان مريض ولا ينفعه الطعام. ادعُ صديقاً يسجّل ويشتري حيواناً لعلاج مرضاك.",
+      });
+    }
+    const stock = (await tx.select().from(farmCropStock).where(and(eq(farmCropStock.userId, userId), eq(farmCropStock.cropType, cropType))).limit(1))[0];
+    if (!stock || stock.quantity < FEED_COST) {
+      throw new TRPCError({ code: "BAD_REQUEST", message: `لا يوجد ${CROP_NAMES[cropType] ?? cropType} كافٍ في المخزن. ازرع واحصد أولاً.` });
+    }
+    await tx.update(farmCropStock).set({ quantity: sql`${farmCropStock.quantity} - ${FEED_COST}` }).where(and(eq(farmCropStock.id, stock.id), gte(farmCropStock.quantity, FEED_COST)));
+    const now = new Date();
+    await tx.update(farmAnimals).set({ lastFedAt: now }).where(eq(farmAnimals.id, animal.id));
+    return {
+      success: true,
+      animalId: animal.id,
+      animalName: animal.displayName,
+      cropType,
+      cropName: CROP_NAMES[cropType],
+      lastFedAt: now.toISOString(),
+      feedDeadline: new Date(now.getTime() + FEED_CYCLE_MS).toISOString(),
+    };
   });
 }
 
