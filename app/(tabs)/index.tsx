@@ -154,8 +154,10 @@ export default function FarmScreen() {
   const lastPos = useRef({ x: 400, y: 400 });
   const collect = trpc.farm.collect.useMutation({
     onSuccess: async (r: any) => {
-      setFloats((f) => [...f, { id: Date.now(), text: `+${Number(r.amount).toFixed(2)}`, x: lastPos.current.x, y: lastPos.current.y }]);
-      await Promise.all([utils.farm.state.invalidate(), utils.wallet.balances.invalidate(), utils.wallet.transactions.invalidate()]);
+      // الجمع يضيف المنتج للمخزن فقط — لا عملات حتى البيع
+      const label = r?.productName ? `+1 ${r.productName}` : "+1 منتج";
+      setFloats((f) => [...f, { id: Date.now(), text: label, x: lastPos.current.x, y: lastPos.current.y }]);
+      await Promise.all([utils.farm.state.invalidate()]);
     },
     onError: (e) => setToast(`تعذر الجمع: ${e.message}`),
   });
