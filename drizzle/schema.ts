@@ -534,6 +534,8 @@ export const farmProductions = pgTable(
     amount: numeric("amount", { precision: 24, scale: 8 }).notNull(),
     producedAt: timestamp("producedAt").defaultNow().notNull(),
     collectedAt: timestamp("collectedAt"),
+    /** تاريخ البيع من المخزن — null يعني المنتج ما زال في المخزن */
+    soldAt: timestamp("soldAt"),
   },
   (table) => ({ userIdx: index("farm_productions_user_idx").on(table.userId), pendingIdx: index("farm_productions_pending_idx").on(table.animalId, table.collectedAt), pendingAnimalUnique: uniqueIndex("farm_one_pending_product_per_animal").on(table.animalId).where(sql`${table.collectedAt} IS NULL`) }),
 );
