@@ -2862,8 +2862,10 @@ export async function rejectWithdrawal(
 const FARM_CURRENCY = "COIN"; // عملات المزرعة: داخل اللعبة فقط، غير قابلة للسحب
 export const COINS_PER_USDT = 100n; // سعر ثابت: 1 USDT = 100 عملة مزرعة
 const FARM_CYCLE_MS = 24 * 60 * 60 * 1000;
-/** دورة الإطعام والمرض: 10 ساعات */
+/** دورة الإطعام: 10 ساعات بعد آخر إطعام */
 const FEED_CYCLE_MS = 10 * 60 * 60 * 1000;
+/** مهلة سماح بعد انتهاء الإطعام قبل المرض: 30 دقيقة */
+const FEED_GRACE_MS = 30 * 60 * 1000;
 /** دورة نمو المحاصيل: 10 ساعات */
 const CROP_GROW_MS = 10 * 60 * 60 * 1000;
 /** كمية المحصول عند الحصاد */
@@ -3009,14 +3011,15 @@ export async function getFarmState(userId: number) {
     for (const animal of owned) {
       const lastFed = animal.lastFedAt ? new Date(animal.lastFedAt).getTime() : 0;
       const isSick = !!animal.sickAt;
-      // مرض تلقائي إن مرّت 10 ساعات دون إطعام
-      if (!isSick && lastFed > 0 && now.getTime() - lastFed >= FEED_CYCLE_MS) {
+      const elapsed = lastFed > 0 ? now.getTime() - lastFed : Number.POSITIVE_INFINITY;
+      // مرض فقط بعد 10 ساعات + مهلة سماح 30 دقيقة
+      if (!isSick && elapsed >= FEED_CYCLE_MS + FEED_GRACE_MS) {
         await tx.update(farmAnimals).set({ sickAt: now }).where(eq(farmAnimals.id, animal.id));
-        continue; // مريض → لا إنتاج
+        continue;
       }
       if (isSick) continue;
-      // لا إنتاج إن لم يُطعم خلال النافذة الحالية
-      if (!lastFed || now.getTime() - lastFed >= FEED_CYCLE_MS) continue;
+      // لا إنتاج إن انتهى وقت الإطعام (حتى أثناء مهلة السماح)
+      if (!lastFed || elapsed >= FEED_CYCLE_MS) continue;
       if (animal.nextProductionAt.getTime() > now.getTime()) continue;
       const pending = await tx.select({ id: farmProductions.id }).from(farmProductions).where(and(eq(farmProductions.animalId, animal.id), sql`${farmProductions.collectedAt} IS NULL`)).limit(1);
       if (pending.length) continue;
@@ -3035,24 +3038,37 @@ export async function getFarmState(userId: number) {
   const animalsView = animals.map((a) => {
     const lastFed = a.lastFedAt ? new Date(a.lastFedAt).getTime() : 0;
     const sick = !!a.sickAt;
-    const needsFeed = !sick && (!lastFed || now.getTime() - lastFed >= FEED_CYCLE_MS * 0.8);
-    const feedDeadline = lastFed ? new Date(lastFed + FEED_CYCLE_MS).toISOString() : null;
+    const elapsed = lastFed > 0 ? now.getTime() - lastFed : Number.POSITIVE_INFINITY;
+    const feedEndsAt = lastFed ? lastFed + FEED_CYCLE_MS : 0;
+    const graceEndsAt = lastFed ? lastFed + FEED_CYCLE_MS + FEED_GRACE_MS : 0;
+    let feedStatus: "fed" | "hungry" | "sick" = "sick";
+    if (sick || elapsed >= FEED_CYCLE_MS + FEED_GRACE_MS) feedStatus = "sick";
+    else if (elapsed >= FEED_CYCLE_MS) feedStatus = "hungry";
+    else feedStatus = "fed";
+    const feedRemainingMs = feedStatus === "fed" ? Math.max(0, feedEndsAt - now.getTime()) : 0;
+    const graceRemainingMs = feedStatus === "hungry" ? Math.max(0, graceEndsAt - now.getTime()) : 0;
     return {
       ...a,
-      isSick: sick,
-      needsFeed,
-      feedDeadline,
-      canProduce: !sick && lastFed > 0 && now.getTime() - lastFed < FEED_CYCLE_MS,
+      isSick: feedStatus === "sick",
+      needsFeed: feedStatus === "hungry" || feedStatus === "sick",
+      feedStatus,
+      feedDeadline: feedEndsAt ? new Date(feedEndsAt).toISOString() : null,
+      graceDeadline: graceEndsAt ? new Date(graceEndsAt).toISOString() : null,
+      feedRemainingMs,
+      graceRemainingMs,
+      canProduce: feedStatus === "fed",
     };
   });
   const fieldsView = cropFields.map((f) => {
-    const ready = f.readyAt && new Date(f.readyAt).getTime() <= now.getTime();
+    const readyMs = f.readyAt ? new Date(f.readyAt).getTime() : 0;
+    const ready = !!f.readyAt && readyMs <= now.getTime();
     const growing = !!f.plantedAt && !!f.readyAt && !ready;
     return {
       ...f,
       cropName: CROP_NAMES[f.cropType] ?? f.cropType,
       status: ready ? "ready" : growing ? "growing" : "empty",
       readyAt: f.readyAt ? new Date(f.readyAt).toISOString() : null,
+      remainingMs: growing ? Math.max(0, readyMs - now.getTime()) : 0,
     };
   });
   const stockView = CROP_TYPES.map((t) => {
@@ -3065,7 +3081,15 @@ export async function getFarmState(userId: number) {
     productions,
     wallet: balances.find((b) => b.currency === FARM_CURRENCY)?.amount ?? "0",
     usdt: balances.find((b) => b.currency === "USDT")?.amount ?? "0",
-    crops: { stock: stockView, fields: fieldsView, growMs: CROP_GROW_MS, feedMs: FEED_CYCLE_MS, feedCost: FEED_COST, harvestYield: CROP_HARVEST_YIELD },
+    crops: {
+      stock: stockView,
+      fields: fieldsView,
+      growMs: CROP_GROW_MS,
+      feedMs: FEED_CYCLE_MS,
+      graceMs: FEED_GRACE_MS,
+      feedCost: FEED_COST,
+      harvestYield: CROP_HARVEST_YIELD,
+    },
     now: now.toISOString(),
   };
 }
