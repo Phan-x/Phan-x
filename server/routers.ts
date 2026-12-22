@@ -150,6 +150,10 @@ export const appRouter = router({
     state: protectedProcedure.query(({ ctx }) => db.getFarmState(ctx.user.id)),
     buyAnimal: protectedProcedure.input(z.object({ catalogId: z.number().int().positive() })).mutation(({ ctx, input }) => db.buyFarmAnimal(ctx.user.id, input.catalogId)),
     collect: protectedProcedure.input(z.object({ productionId: z.number().int().positive() })).mutation(({ ctx, input }) => db.collectFarmProduction(ctx.user.id, input.productionId)),
+    /** بيع منتجات من المخزن: يخصم الكمية ويضيف قيمتها إلى رصيد عملات المزرعة */
+    sell: protectedProcedure
+      .input(z.object({ productType: z.string().min(1).max(48), quantity: z.number().int().positive().max(1000) }))
+      .mutation(({ ctx, input }) => db.sellFarmProducts(ctx.user.id, input.productType, input.quantity)),
   }),
   wallet: router({
     balances: protectedProcedure.query(({ ctx }) => db.getWalletBalances(ctx.user.id)),
