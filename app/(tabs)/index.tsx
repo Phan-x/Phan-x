@@ -124,99 +124,14 @@ function Pill({ u, bw, bh, x0, x1 }: G & { x0: number; x1: number; value?: strin
     </View>
   );
 }
-/** رقم رصيد بعرض كافٍ حتى لا يُقصّ أو يتداخل مع + */
-function BalNum({ u, bw, bh, x, w, value, color = INK }: G & { x: number; w: number; value: string; color?: string }) {
-  const fs = Math.min(28 * u, Math.max(14, (w * u) / Math.max(4, value.length) * 1.35));
-  return (
-    <Text
-      pointerEvents="none"
-      numberOfLines={1}
-      adjustsFontSizeToFit
-      minimumFontScale={0.55}
-      style={{
-        position: "absolute",
-        left: px(x, "L", u, bw),
-        top: py(33, u, bh),
-        width: w * u,
-        height: 43 * u,
-        lineHeight: 43 * u,
-        textAlign: "center",
-        fontSize: fs,
-        fontWeight: "900",
-        color,
-      }}
-    >
-      {value}
-    </Text>
-  );
+function Num({ u, bw, bh, cx, value }: G & { cx: number; value: string }) {
+  return <Text pointerEvents="none" numberOfLines={1} style={{ position: "absolute", left: px(cx - 50, "L", u, bw), top: py(33, u, bh), width: 100 * u, height: 43 * u, lineHeight: 43 * u, textAlign: "center", fontSize: 30 * u, fontWeight: "900", color: INK }}>{value}</Text>;
 }
 function Plus({ u, bw, bh, src, x, onPress }: G & { src: any; x: number; onPress: () => void }) {
   return (
-    <Pressable onPress={onPress} hitSlop={6} style={{ position: "absolute", left: px(x, "L", u, bw), top: py(27, u, bh), width: 54 * u, height: 54 * u, zIndex: 20 }}>
+    <Pressable onPress={onPress} style={{ position: "absolute", left: px(x, "L", u, bw), top: py(27, u, bh), width: 54 * u, height: 54 * u }}>
       <Image source={src} resizeMode="stretch" style={{ width: "100%", height: "100%" }} />
     </Pressable>
-  );
-}
-
-const pad2 = (n: number) => String(Math.max(0, Math.floor(n))).padStart(2, "0");
-const fmtHMS = (ms: number) => {
-  const t = Math.max(0, Math.floor(ms / 1000));
-  const h = Math.floor(t / 3600);
-  const m = Math.floor((t % 3600) / 60);
-  const s = t % 60;
-  return `${pad2(h)}:${pad2(m)}:${pad2(s)}`;
-};
-
-/** مواقع حقول الزراعة على لوحة المزرعة (إحداثيات التصميم 1672×941) — فوق الحقول في الخلفية */
-const CROP_PLOTS: { type: string; name: string; x: number; y: number; w: number; emoji: string; stages: string[] }[] = [
-  { type: "wheat", name: "قمح", x: 780, y: 380, w: 130, emoji: "🌾", stages: ["🪴", "🌱", "🌿", "🌾", "✨🌾"] },
-  { type: "corn", name: "ذرة", x: 900, y: 375, w: 120, emoji: "🌽", stages: ["🪴", "🌱", "🌿", "🌽", "✨🌽"] },
-  { type: "tomato", name: "طماطم", x: 1020, y: 490, w: 110, emoji: "🍅", stages: ["🪴", "🌱", "🌿", "🍅", "✨🍅"] },
-  { type: "potato", name: "بطاطا", x: 1125, y: 505, w: 110, emoji: "🥔", stages: ["🪴", "🌱", "🌿", "🥔", "✨🥔"] },
-  { type: "lettuce", name: "خس", x: 1230, y: 520, w: 100, emoji: "🥬", stages: ["🪴", "🌱", "🌿", "🥬", "✨🥬"] },
-];
-
-const ZOOM_MIN = 0.7;
-const ZOOM_MAX = 1.6;
-const ZOOM_STEP = 0.15;
-
-/** شارة مؤقت بأسلوب المرجع: أيقونة + وقت + شريط تقدم */
-function TimerBadge({
-  icon, time, progress, tone = "ok", scale = 1,
-}: { icon: string; time: string; progress: number; tone?: "ok" | "warn" | "danger" | "ready"; scale?: number }) {
-  const border = tone === "ready" ? "#46C13A" : tone === "danger" ? "#E53935" : tone === "warn" ? "#FB8C00" : "#C8E6C9";
-  const bar = tone === "ready" ? "#46C13A" : tone === "danger" ? "#E53935" : tone === "warn" ? "#FB8C00" : "#7CB342";
-  const bg = tone === "ready" ? "#E8F5E9" : tone === "danger" ? "#FFEBEE" : tone === "warn" ? "#FFF3E0" : "#FFFFFF";
-  return (
-    <View style={{
-      flexDirection: "row", alignItems: "center", gap: 4 * scale,
-      backgroundColor: bg, borderRadius: 14 * scale, paddingHorizontal: 8 * scale, paddingVertical: 4 * scale,
-      borderWidth: 2, borderColor: border,
-      shadowColor: "#000", shadowOpacity: 0.18, shadowRadius: 3, shadowOffset: { width: 0, height: 1 }, elevation: 3,
-      minWidth: 88 * scale,
-    }}>
-      <Text style={{ fontSize: 16 * scale }}>{icon}</Text>
-      <View style={{ flex: 1, minWidth: 52 * scale }}>
-        <Text style={{ fontSize: 11 * scale, fontWeight: "900", color: "#3E2723", textAlign: "center", fontVariant: ["tabular-nums"] }}>{time}</Text>
-        <View style={{ height: 5 * scale, borderRadius: 3 * scale, backgroundColor: "#E0E0E0", marginTop: 2 * scale, overflow: "hidden" }}>
-          <View style={{ width: `${Math.max(0, Math.min(100, progress * 100))}%`, height: "100%", backgroundColor: bar, borderRadius: 3 * scale }} />
-        </View>
-      </View>
-    </View>
-  );
-}
-
-/** شعار USDT دائري أخضر (₮) كما في الصورة المرجعية */
-function UsdtLogo({ size }: { size: number }) {
-  return (
-    <View style={{
-      width: size, height: size, borderRadius: size / 2,
-      backgroundColor: "#26A17B", alignItems: "center", justifyContent: "center",
-      borderWidth: 2, borderColor: "#fff",
-      shadowColor: "#000", shadowOpacity: 0.2, shadowRadius: 2, elevation: 2,
-    }}>
-      <Text style={{ color: "#fff", fontWeight: "900", fontSize: size * 0.55, lineHeight: size * 0.6 }}>₮</Text>
-    </View>
   );
 }
 
@@ -230,62 +145,29 @@ export default function FarmScreen() {
   const [floats, setFloats] = useState<{ id: number; text: string; x: number; y: number }[]>([]);
   const [now, setNow] = useState(Date.now());
   const [toast, setToast] = useState<string | null>(null);
-  const [zoom, setZoom] = useState(1);
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(null), 3500); return () => clearTimeout(t); }, [toast]);
-  const scrollerH = useRef<ScrollView>(null);
-  const scrollerV = useRef<ScrollView>(null);
+  const scroller = useRef<ScrollView>(null);
   const didCenter = useRef(false);
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 30000); return () => clearInterval(t); }, []);
-  const zoomIn = () => setZoom((z) => Math.min(ZOOM_MAX, Math.round((z + ZOOM_STEP) * 100) / 100));
-  const zoomOut = () => setZoom((z) => Math.max(ZOOM_MIN, Math.round((z - ZOOM_STEP) * 100) / 100));
 
   const state = trpc.farm.state.useQuery(undefined, { enabled: !!user, refetchInterval: 8000, refetchOnWindowFocus: true });
   const lastPos = useRef({ x: 400, y: 400 });
-  const [tick, setTick] = useState(0);
-  useEffect(() => {
-    const t = setInterval(() => setTick((n) => n + 1), 1000);
-    return () => clearInterval(t);
-  }, []);
-  const serverNow = state.data?.now ? new Date(state.data.now).getTime() : Date.now();
-  const clientSkew = useRef(0);
-  useEffect(() => {
-    if (state.data?.now) clientSkew.current = Date.now() - new Date(state.data.now).getTime();
-  }, [state.data?.now]);
-  const nowMs = () => Date.now() - clientSkew.current;
-
   const collect = trpc.farm.collect.useMutation({
     onSuccess: async (r: any) => {
+      // الجمع يضيف المنتج للمخزن فقط — لا عملات حتى البيع
       const label = r?.productName ? `+1 ${r.productName}` : "+1 منتج";
       setFloats((f) => [...f, { id: Date.now(), text: label, x: lastPos.current.x, y: lastPos.current.y }]);
-      await utils.farm.state.invalidate();
+      await Promise.all([utils.farm.state.invalidate()]);
     },
     onError: (e) => setToast(`تعذر الجمع: ${e.message}`),
   });
-  const plant = trpc.farm.plantCrop.useMutation({
-    onSuccess: async (r: any) => {
-      setFloats((f) => [...f, { id: Date.now(), text: `🌱 ${r.cropName}`, x: lastPos.current.x, y: lastPos.current.y }]);
-      await utils.farm.state.invalidate();
-    },
-    onError: (e) => setToast(`تعذر الزراعة: ${e.message}`),
-  });
-  const harvest = trpc.farm.harvestCrop.useMutation({
-    onSuccess: async (r: any) => {
-      setFloats((f) => [...f, { id: Date.now(), text: `+${r.harvested} ${r.cropName}`, x: lastPos.current.x, y: lastPos.current.y }]);
-      await utils.farm.state.invalidate();
-    },
-    onError: (e) => setToast(`تعذر الحصاد: ${e.message}`),
-  });
 
-  // مقياس العالم: تغطية الشاشة × مستوى التكبير (قابل للتحريك أفقياً وعمودياً)
-  const baseSc = Math.max(box.h / WH, box.w / WW);
-  const sc = baseSc * zoom;
+  // مقياس العالم: اللوحة تغطي الشاشة بالكامل (cover) وتتمركز؛ الزائد يُقصّ أو يُمرَّر أفقيًا
+  const sc = Math.max(box.h / WH, box.w / WW);
   const worldW = WW * sc;
   const worldH = WH * sc;
-  const oy = Math.max(0, (box.h - worldH) / 2);
-  const ox = Math.max(0, (box.w - worldW) / 2);
-  const chipScale = Math.min(1.15, Math.max(0.75, sc * 1.8));
-  const growMs = Number(state.data?.crops?.growMs ?? 10 * 60 * 60 * 1000);
-  const feedMs = Number(state.data?.crops?.feedMs ?? 10 * 60 * 60 * 1000);
+  const oy = (box.h - worldH) / 2;
+  const chipScale = Math.min(1, Math.max(0.85, sc * 2));
   // مقياس الواجهة: التصميم الأصلي 1672×941
   const portrait = box.w < box.h;
   const u = Math.min(box.h / DESIGN_H, box.w / (portrait ? 1100 : DESIGN_W));
@@ -301,15 +183,8 @@ export default function FarmScreen() {
   const pendingByAnimal = useMemo(() => new Map(pending.map((p) => [p.animalId, p])), [pending]);
   const coins = Number(state.data?.wallet ?? 0);
   const usdtBal = Number(state.data?.usdt ?? 0);
-  const coinsText = fmt(coins);
-  const usdtText = fmt(usdtBal);
   const collected = productions.length - pending.length;
-  const sickCount = animals.filter((a: any) => a.isSick || a.feedStatus === "sick").length;
-  const hungryCount = animals.filter((a: any) => a.feedStatus === "hungry").length;
-  const cropFields: any[] = state.data?.crops?.fields ?? [];
-  const fieldByType = useMemo(() => new Map(cropFields.map((f: any) => [f.cropType, f])), [cropFields]);
-  // tick يُستخدم لإعادة حساب المؤقتات كل ثانية
-  void tick;
+  const sickCount = animals.filter((a: any) => a.isSick).length;
   const tasks = [
     { t: "اشترِ أول حيوان من المتجر", ok: animals.length >= 1 },
     { t: "امتلك 3 حيوانات", ok: animals.length >= 3 },
@@ -323,62 +198,6 @@ export default function FarmScreen() {
   // عناصر العالم مرتبة بالعمق
   const items = useMemo(() => {
     const out: React.ReactNode[] = [];
-    const n = nowMs();
-
-    // حقول الزراعة على الأرض — مراحل نمو + مؤقت + شريط تقدم (مثل المرجع)
-    CROP_PLOTS.forEach((plot) => {
-      const field = fieldByType.get(plot.type) as any;
-      const status = field?.status ?? "empty";
-      let remaining = 0;
-      if (status === "growing" && field?.readyAt) remaining = Math.max(0, new Date(field.readyAt).getTime() - n);
-      else if (status === "growing") remaining = field?.remainingMs ?? 0;
-      // مراحل النمو: 0 فارغ، 1-3 نمو، 4 جاهز
-      let stageIdx = 0;
-      let progress = 0;
-      if (status === "ready") { stageIdx = 4; progress = 1; }
-      else if (status === "growing" && growMs > 0) {
-        progress = 1 - remaining / growMs;
-        stageIdx = progress < 0.25 ? 1 : progress < 0.55 ? 2 : 3;
-      }
-      const tone = status === "ready" ? "ready" as const : status === "growing" ? "ok" as const : "ok" as const;
-      const onPress = () => {
-        lastPos.current = { x: plot.x * sc, y: plot.y * sc };
-        if (status === "empty" && !plant.isPending) plant.mutate({ cropType: plot.type as any });
-        else if (status === "ready" && !harvest.isPending) harvest.mutate({ cropType: plot.type as any });
-      };
-      out.push(
-        <Pressable
-          key={`crop-${plot.type}`}
-          onPress={onPress}
-          style={{
-            position: "absolute",
-            left: plot.x * sc,
-            top: plot.y * sc,
-            width: plot.w * sc,
-            zIndex: 8500,
-            alignItems: "center",
-          }}
-        >
-          <Text style={{ fontSize: Math.max(22, 34 * sc), textShadowColor: "rgba(0,0,0,0.25)", textShadowRadius: 3 }}>{plot.stages[stageIdx]}</Text>
-          {status === "empty" ? (
-            <View style={{ marginTop: 2, backgroundColor: "rgba(255,255,255,0.92)", borderRadius: 12, paddingHorizontal: 10, paddingVertical: 4, borderWidth: 2, borderColor: "#8D6E63" }}>
-              <Text style={{ fontSize: Math.max(10, 12 * sc), fontWeight: "900", color: "#5D4037" }}>زرع {plot.name}</Text>
-            </View>
-          ) : (
-            <View style={{ marginTop: 4 }}>
-              <TimerBadge
-                icon={plot.emoji}
-                time={status === "ready" ? "جاهز!" : fmtHMS(remaining)}
-                progress={progress}
-                tone={status === "ready" ? "ready" : "ok"}
-                scale={Math.max(0.85, Math.min(1.2, sc * 1.1))}
-              />
-            </View>
-          )}
-        </Pressable>,
-      );
-    });
-
     CAT_KEYS.forEach((key) => {
       const c = CATS[key];
       const list = animals.filter((a) => a.animalType === key);
@@ -386,46 +205,26 @@ export default function FarmScreen() {
         const [x, y] = c.slots[i];
         const prod = pendingByAnimal.get(a.id);
         const w = c.w * sc, h = w * ((WORLD.aspect as any)[c.sprite] ?? 1);
-        const status = a.feedStatus ?? (a.isSick ? "sick" : a.needsFeed ? "hungry" : "fed");
-        let remMs = 0;
-        let progress = 0;
-        let tone: "ok" | "warn" | "danger" | "ready" = "ok";
-        let icon = "🥛";
-        let time = "";
-        if (status === "fed" && a.feedDeadline) {
-          remMs = Math.max(0, new Date(a.feedDeadline).getTime() - n);
-          progress = feedMs > 0 ? remMs / feedMs : 0;
-          time = fmtHMS(remMs);
-          tone = "ok";
-          icon = a.productType?.includes("egg") ? "🥚" : a.productType?.includes("honey") ? "🍯" : a.productType?.includes("pig") ? "🥩" : "🥛";
-        } else if (status === "hungry" && a.graceDeadline) {
-          remMs = Math.max(0, new Date(a.graceDeadline).getTime() - n);
-          progress = remMs / (30 * 60 * 1000);
-          time = fmtHMS(remMs);
-          tone = "warn";
-          icon = "🍽️";
-        } else {
-          time = "مريض";
-          progress = 0;
-          tone = "danger";
-          icon = "🤒";
-        }
-        const mark = (
-          <View style={{ position: "absolute", left: w / 2 - 50, top: -48, zIndex: 10, alignItems: "center" }}>
-            <TimerBadge icon={icon} time={time} progress={progress} tone={tone} scale={Math.max(0.8, Math.min(1.15, sc))} />
+        const sickMark = a.isSick ? (
+          <View style={{ position: "absolute", left: w / 2 - 14, top: -28, zIndex: 10, backgroundColor: "rgba(255,255,255,0.9)", borderRadius: 12, paddingHorizontal: 4 }}>
+            <Text style={{ fontSize: 20 }}>🤒</Text>
           </View>
-        );
-        const bubble = prod && status === "fed" ? <View style={{ position: "absolute", left: w / 2 - 15, top: -30 }}><Bob><Pressable onPress={() => doCollect(x, y - h * 0.9 / sc, prod.id)} hitSlop={10} style={s.bubble}><ProductArt type={prod.productType} size={24} /></Pressable></Bob></View> : null;
+        ) : a.needsFeed ? (
+          <View style={{ position: "absolute", left: w / 2 - 14, top: -28, zIndex: 10, backgroundColor: "rgba(255,255,255,0.9)", borderRadius: 12, paddingHorizontal: 4 }}>
+            <Text style={{ fontSize: 18 }}>🍽️</Text>
+          </View>
+        ) : null;
+        const bubble = prod && !a.isSick ? <View style={{ position: "absolute", left: w / 2 - 15, top: -30 }}><Bob><Pressable onPress={() => doCollect(x, y - h * 0.9 / sc, prod.id)} hitSlop={10} style={s.bubble}><ProductArt type={prod.productType} size={24} /></Pressable></Bob></View> : null;
         if (key === "bee") {
           out.push(<FlyingBee key={`a${a.id}`} cx={x} cy={y - 40} sc={sc} seed={i + 1} />);
-          if (prod && status === "fed") out.push(<View key={`b${a.id}`} style={{ position: "absolute", left: x * sc - 15, top: (y - 120) * sc, zIndex: 9600 }}><Bob><Pressable onPress={() => doCollect(x, y - 120, prod.id)} hitSlop={10} style={s.bubble}><ProductArt type={prod.productType} size={24} /></Pressable></Bob></View>);
-          out.push(<View key={`s${a.id}`} style={{ position: "absolute", left: x * sc - 36, top: (y - 130) * sc, zIndex: 9601 }}>{mark}</View>);
+          if (prod && !a.isSick) out.push(<View key={`b${a.id}`} style={{ position: "absolute", left: x * sc - 15, top: (y - 120) * sc, zIndex: 9600 }}><Bob><Pressable onPress={() => doCollect(x, y - 120, prod.id)} hitSlop={10} style={s.bubble}><ProductArt type={prod.productType} size={24} /></Pressable></Bob></View>);
+          if (a.isSick || a.needsFeed) out.push(<View key={`s${a.id}`} style={{ position: "absolute", left: x * sc - 12, top: (y - 100) * sc, zIndex: 9601 }}>{sickMark}</View>);
           return;
         }
         out.push(
           <View key={`a${a.id}`} style={{ position: "absolute", left: x * sc - w / 2, top: y * sc - h, width: w, height: h, zIndex: Math.round(y) }}>
             <WalkingAnimal type={key} w={w} h={h} sc={sc} home={[x, y]} area={key === "pig" ? WORLD.pen : WORLD.pasture} seed={a.id + i} onPress={() => setOpenCat(key)}>
-              {mark}
+              {sickMark}
               {bubble}
             </WalkingAnimal>
           </View>,
@@ -442,40 +241,21 @@ export default function FarmScreen() {
       );
     });
     return out;
-  }, [animals, pendingByAnimal, sc, chipScale, fieldByType, tick, plant.isPending, harvest.isPending, growMs, feedMs]);
+  }, [animals, pendingByAnimal, sc, chipScale]);
 
   return (
     <ScreenContainer className="px-0" edges={["top", "left", "right"]}>
       <View style={s.field} onLayout={(e) => { const { width, height } = e.nativeEvent.layout; setBox({ w: width, h: height }); }}>
-        {/* خريطة قابلة للتحريك أفقياً وعمودياً مع التكبير */}
-        <ScrollView
-          ref={scrollerH}
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          bounces={false}
-          contentContainerStyle={{ width: Math.max(worldW, box.w), height: Math.max(worldH, box.h) }}
-          onContentSizeChange={() => {
-            if (!didCenter.current && worldW > box.w) {
-              didCenter.current = true;
-              scrollerH.current?.scrollTo({ x: (worldW - box.w) / 2, animated: false });
-            }
-          }}
-        >
-          <ScrollView
-            ref={scrollerV}
-            showsVerticalScrollIndicator={false}
-            bounces={false}
-            nestedScrollEnabled
-            contentContainerStyle={{ width: Math.max(worldW, box.w), height: Math.max(worldH, box.h) }}
-          >
-            <View style={{ width: Math.max(worldW, box.w), height: Math.max(worldH, box.h) }}>
-              <View style={{ position: "absolute", left: ox, top: oy, width: worldW, height: worldH }}>
-                <Image source={BG} resizeMode="stretch" style={{ position: "absolute", left: 0, top: 0, width: worldW, height: worldH }} />
-                {items}
-                {floats.map((f) => <FloatText key={f.id} text={f.text} x={f.x} y={f.y} onDone={() => setFloats((l) => l.filter((q) => q.id !== f.id))} />)}
-              </View>
+        <ScrollView ref={scroller} horizontal showsHorizontalScrollIndicator={false} bounces={false}
+          contentContainerStyle={{ width: worldW, height: box.h }}
+          onContentSizeChange={() => { if (!didCenter.current && worldW > box.w) { didCenter.current = true; scroller.current?.scrollTo({ x: (worldW - box.w) / 2, animated: false }); } }}>
+          <View style={{ width: worldW, height: box.h }}>
+            <View style={{ position: "absolute", left: 0, top: oy, width: worldW, height: worldH }}>
+              <Image source={BG} resizeMode="stretch" style={{ position: "absolute", left: 0, top: 0, width: worldW, height: worldH }} />
+              {items}
+              {floats.map((f) => <FloatText key={f.id} text={f.text} x={f.x} y={f.y} onDone={() => setFloats((l) => l.filter((q) => q.id !== f.id))} />)}
             </View>
-          </ScrollView>
+          </View>
         </ScrollView>
 
         {toast ? <View style={[s.errBar, { top: undefined, bottom: 100, left: 12, right: 12 }]}><Text style={s.errBarText}>{toast}</Text></View> : null}
@@ -491,31 +271,19 @@ export default function FarmScreen() {
             const barX0 = 205, barX1 = 410;
             return (
               <>
-                {/* الشريط العلوي: عملات | USDT بشعار ₮ | حيوانات */}
-                <Pill {...G} x0={455} x1={655} />
-                <At {...G} src={IMG.coin} x={420} y={11} w={72} h={75} />
-                <BalNum {...G} x={490} w={130} value={coinsText} />
-                <Plus {...G} src={IMG.plus} x={628} onPress={() => router.push({ pathname: "/(tabs)/assets", params: { deposit: "1" } } as never)} />
-                {/* USDT — شعار دائري + رقم كامل + لاحقة USDT */}
-                <Pill {...G} x0={690} x1={1000} />
-                <View pointerEvents="none" style={{ position: "absolute", left: X(700), top: Y(28), width: 40 * u, height: 40 * u, alignItems: "center", justifyContent: "center" }}>
-                  <UsdtLogo size={Math.max(28, 38 * u)} />
-                </View>
-                <BalNum {...G} x={742} w={160} value={usdtText} color="#1B7A58" />
-                <Text pointerEvents="none" style={{ position: "absolute", left: X(900), top: Y(38), fontSize: Math.max(11, 14 * u), fontWeight: "900", color: "#26A17B" }}>USDT</Text>
-                <Plus {...G} src={IMG.plus2} x={968} onPress={() => router.push({ pathname: "/(tabs)/assets", params: { deposit: "1" } } as never)} />
-                {/* عدد الحيوانات */}
-                <Pill {...G} x0={1060} x1={1217} />
-                <At {...G} src={IMG.token} x={1020} y={12} w={84} h={82} />
-                <BalNum {...G} x={1095} w={90} value={String(animals.length)} />
+                {/* الشريط العلوي: عملات ذهبية | USDT في الوسط | حيوانات */}
+                <Pill {...G} x0={480} x1={640} value="" /><At {...G} src={IMG.coin} x={439} y={11} w={82} h={85} /><Num {...G} cx={562} value={fmt(coins)} />
+                <Plus {...G} src={IMG.plus} x={613} onPress={() => router.push({ pathname: "/(tabs)/assets", params: { deposit: "1" } } as never)} />
+                {/* رصيد USDT الحقيقي في منتصف الشريط */}
+                <Pill {...G} x0={720} x1={920} value="" />
+                <Text pointerEvents="none" style={{ position: "absolute", left: X(728), top: Y(22), width: 48 * u, height: 48 * u, lineHeight: 48 * u, textAlign: "center", fontSize: 34 * u, fontWeight: "900", color: "#26A17B", textShadowColor: "#fff", textShadowRadius: 2 }}>₮</Text>
+                <Num {...G} cx={830} value={fmt(usdtBal)} />
+                <Plus {...G} src={IMG.plus2} x={893} onPress={() => router.push({ pathname: "/(tabs)/assets", params: { deposit: "1" } } as never)} />
+                <Pill {...G} x0={1060} x1={1217} value="" /><At {...G} src={IMG.token} x={1020} y={12} w={84} h={82} /><Num {...G} cx={1143} value={String(animals.length)} />
                 <Plus {...G} src={IMG.plus3} x={1190} onPress={() => router.push("/(tabs)/store")} />
                 {sickCount > 0 ? (
-                  <View pointerEvents="none" style={{ position: "absolute", left: X(680), top: Y(82), maxWidth: 320 * u, alignItems: "center" }}>
-                    <Text style={{ fontSize: 15 * u, fontWeight: "900", color: "#C62828", backgroundColor: "rgba(255,255,255,0.9)", paddingHorizontal: 10 * u, borderRadius: 8 * u }}>🤒 مرضى: {sickCount} — ادعُ صديقاً يشتري حيواناً للعلاج</Text>
-                  </View>
-                ) : hungryCount > 0 ? (
-                  <View pointerEvents="none" style={{ position: "absolute", left: X(700), top: Y(82), maxWidth: 300 * u, alignItems: "center" }}>
-                    <Text style={{ fontSize: 15 * u, fontWeight: "900", color: "#E65100", backgroundColor: "rgba(255,255,255,0.9)", paddingHorizontal: 10 * u, borderRadius: 8 * u }}>🍽️ جائع: {hungryCount} — أطعم خلال المهلة</Text>
+                  <View pointerEvents="none" style={{ position: "absolute", left: X(720), top: Y(78), width: 200 * u, alignItems: "center" }}>
+                    <Text style={{ fontSize: 16 * u, fontWeight: "900", color: "#C62828", backgroundColor: "rgba(255,255,255,0.85)", paddingHorizontal: 8 * u, borderRadius: 8 * u }}>🤒 مرضى: {sickCount} — ادعُ صديقاً للعلاج</Text>
                   </View>
                 ) : null}
 
@@ -552,17 +320,6 @@ export default function FarmScreen() {
                 <Btn {...G} k="wallet" onPress={() => router.push("/(tabs)/assets")} />
                 <Btn {...G} k="basket" onPress={() => { lastPos.current = { x: box.w / 2, y: box.h / 2 }; pending.forEach((p) => collect.mutate({ productionId: p.id })); }}
                   badge={pending.length ? <View style={[s.badge, { top: -6 * u, right: -6 * u, minWidth: 34 * u, height: 34 * u, borderRadius: 17 * u }]}><Text style={[s.badgeText, { fontSize: 20 * u }]}>{pending.length}</Text></View> : undefined} />
-
-                {/* تكبير / تصغير الخريطة — يسار أسفل كما في المرجع */}
-                <View style={{ position: "absolute", left: 14, bottom: Math.max(100, 120 * u), zIndex: 50, alignItems: "center", gap: 8 }}>
-                  <Pressable onPress={zoomIn} style={({ pressed }) => [s.zoomBtn, pressed && { transform: [{ scale: 0.94 }] }, zoom >= ZOOM_MAX && { opacity: 0.45 }]}>
-                    <Text style={s.zoomBtnText}>＋</Text>
-                  </Pressable>
-                  <Pressable onPress={zoomOut} style={({ pressed }) => [s.zoomBtn, pressed && { transform: [{ scale: 0.94 }] }, zoom <= ZOOM_MIN && { opacity: 0.45 }]}>
-                    <Text style={s.zoomBtnText}>－</Text>
-                  </Pressable>
-                  <Text style={s.zoomHint}>{Math.round(zoom * 100)}%</Text>
-                </View>
               </>
             );
           })()}
@@ -671,12 +428,4 @@ const s = StyleSheet.create({
   collectText: { color: "#fff", fontWeight: "900", fontSize: 12 },
   check: { width: 26, height: 26, borderRadius: 13, borderWidth: 2, borderColor: "#C9B88A", alignItems: "center", justifyContent: "center" },
   note: { fontSize: 10, color: "#8A7A58", textAlign: "center", lineHeight: 16 },
-  zoomBtn: {
-    width: 48, height: 48, borderRadius: 24,
-    backgroundColor: "#FFF8E7", borderWidth: 3, borderColor: "#8D6E63",
-    alignItems: "center", justifyContent: "center",
-    shadowColor: "#000", shadowOpacity: 0.2, shadowRadius: 4, shadowOffset: { width: 0, height: 2 }, elevation: 4,
-  },
-  zoomBtnText: { fontSize: 28, fontWeight: "900", color: "#5D4037", marginTop: -2 },
-  zoomHint: { fontSize: 11, fontWeight: "800", color: "#FFF8E7", backgroundColor: "rgba(93,64,55,0.75)", paddingHorizontal: 8, paddingVertical: 2, borderRadius: 8, overflow: "hidden" },
 });
