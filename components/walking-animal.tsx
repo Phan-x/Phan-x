@@ -4,7 +4,7 @@
  * من نقطة ارتكاز عند أعلى الساق. يلتفت الحيوان حسب اتجاه سيره ولا يخرج من السياج.
  */
 import React, { useEffect, useRef } from "react";
-import { Animated, Easing, Image, Pressable, View } from "react-native";
+import { Animated, Easing, Image, Pressable, View, Text } from "react-native";
 import { animalSource } from "@/components/farm-art";
 
 const LEG_START: Record<string, number> = { chicken: 0.84, sheep: 0.8, goat: 0.76, cow: 0.8, pig: 0.82 };
@@ -33,7 +33,10 @@ type Props = {
   children?: React.ReactNode;
 };
 
-export function WalkingAnimal({ type, w, h, sc, home, area, seed, onPress, children }: Props) {
+export function WalkingAnimal({ type, w, h, sc, home, area, seed, onPress, children, fed, fedAt, food = 1 }: Props & { fed?: boolean; fedAt?: number; food?: number }) {
+  const eat = useRef(new Animated.Value(0)).current;
+  const curRef = useRef({ x: 0, y: 0 });
+  const lastSc = useRef(sc);
   const px = useRef(new Animated.Value(0)).current;
   const py = useRef(new Animated.Value(0)).current;
   const dir = useRef(new Animated.Value(1)).current;
@@ -43,7 +46,19 @@ export function WalkingAnimal({ type, w, h, sc, home, area, seed, onPress, child
     let alive = true;
     let timer: any;
     let loop: Animated.CompositeAnimation | null = null;
-    let cur = { x: 0, y: 0 };               // الإزاحة الحالية عن الموضع الأصلي (عالم)
+    let cur = lastSc.current === sc ? curRef.current : { x: 0, y: 0 };
+    lastSc.current = sc;
+    // جلسة أكل: الحيوان يقف ويخفض رأسه إلى العلف عدة مرات
+    let chew: Animated.CompositeAnimation | null = null;
+    const eatNow = (times: number, then: () => void) => {
+      chew = Animated.loop(Animated.sequence([
+        Animated.timing(eat, { toValue: 1, duration: 420, useNativeDriver: true }),
+        Animated.timing(eat, { toValue: 0.55, duration: 180, useNativeDriver: true }),
+        Animated.timing(eat, { toValue: 1, duration: 180, useNativeDriver: true }),
+        Animated.timing(eat, { toValue: 0, duration: 420, useNativeDriver: true }),
+      ]), { iterations: times });
+      chew.start(({ finished }) => { if (finished && alive) then(); });
+    };               // الإزاحة الحالية عن الموضع الأصلي (عالم)
     let rnd = seed * 9301 + 49297;           // مولّد عشوائي بسيط ثابت لكل حيوان
     const rand = () => { rnd = (rnd * 9301 + 49297) % 233280; return rnd / 233280; };
     const R = RANGE[type] ?? 50;
@@ -62,6 +77,11 @@ export function WalkingAnimal({ type, w, h, sc, home, area, seed, onPress, child
     };
     const next = () => {
       if (!alive) return;
+      if (fed && rand() < 0.45) { eatNow(3, () => { timer = setTimeout(walk, 500); }); return; }
+      walk();
+    };
+    const walk = () => {
+      if (!alive) return;
       const t = pick();
       if (!t) { timer = setTimeout(next, 1500); return; }
       const dist = Math.hypot(t.x - cur.x, t.y - cur.y);
@@ -76,14 +96,16 @@ export function WalkingAnimal({ type, w, h, sc, home, area, seed, onPress, child
       ]).start(({ finished }) => {
         loop?.stop(); phase.setValue(0);
         if (!finished || !alive) return;
-        cur = t;
+        cur = t; curRef.current = t;
         timer = setTimeout(next, 700 + rand() * 2600);         // وقفة قصيرة ثم خطوة جديدة
       });
     };
-    px.setValue(0); py.setValue(0);
-    timer = setTimeout(next, rand() * 2200);
-    return () => { alive = false; clearTimeout(timer); loop?.stop(); px.stopAnimation(); py.stopAnimation(); };
-  }, [sc, type, seed]);
+    px.setValue(cur.x * sc); py.setValue(cur.y * sc);
+    // أُطعم للتو → يبدأ الأكل فوراً
+    if (fed && fedAt && Date.now() - fedAt < 20000) eatNow(8, next);
+    else timer = setTimeout(next, rand() * 2200);
+    return () => { alive = false; clearTimeout(timer); loop?.stop(); chew?.stop(); eat.setValue(0); px.stopAnimation(); py.stopAnimation(); };
+  }, [sc, type, seed, fed, fedAt]);
 
   const src = animalSource(type);
   const ls = LEG_START[type] ?? 0.8;
@@ -108,11 +130,21 @@ export function WalkingAnimal({ type, w, h, sc, home, area, seed, onPress, child
         <Animated.View style={{ flex: 1, transform: [{ translateY: bob }, { scaleX: dir }, { rotate: tilt }] }}>
           {leg(0, rotA)}
           {leg(1, rotB)}
+          <Animated.View pointerEvents="none" style={{ position: "absolute", left: 0, top: 0, width: w, height: h * ls, transform: [{ translateX: w * 0.2 }, { translateY: (h * ls) / 2 }, { rotate: eat.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "-14deg"] }) }, { translateY: -(h * ls) / 2 }, { translateX: -w * 0.2 }] }}>
           <View pointerEvents="none" style={{ position: "absolute", left: 0, top: 0, width: w, height: h * ls, overflow: "hidden" }}>
             <Image source={src} resizeMode="stretch" style={{ width: w, height: h }} />
           </View>
+          </Animated.View>
         </Animated.View>
       </Pressable>
+      {fed ? (
+        <Animated.View pointerEvents="none" style={{ position: "absolute", left: 0, top: 0, width: w, height: h, transform: [{ scaleX: dir }] }}>
+          <View style={{ position: "absolute", left: -w * 0.12, bottom: -h * 0.04, width: w * 0.46, alignItems: "center", transform: [{ scale: 0.6 + 0.4 * food }] }}>
+            <Text style={{ fontSize: Math.max(10, w * 0.24), marginBottom: -w * 0.1 }}>🌾🌾</Text>
+            <View style={{ width: "100%", height: Math.max(5, w * 0.11), borderRadius: 99, backgroundColor: "#D9A531", borderWidth: 1, borderColor: "#8A5A1E" }} />
+          </View>
+        </Animated.View>
+      ) : null}
       {children}
     </Animated.View>
   );
