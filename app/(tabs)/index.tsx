@@ -48,6 +48,7 @@ const UI = {
 } as const;
 type UIKey = keyof typeof UI;
 const IMG = {
+  usdt: require("../../assets/farm/profile/usdt.png"),
   pill: require("../../assets/farm/ui/pill_slice.png"),
   coin: require("../../assets/farm/ui/coin.png"), cash: require("../../assets/farm/ui/cash.png"), token: require("../../assets/farm/ui/token.png"),
   star: require("../../assets/farm/ui/star.png"),
@@ -349,7 +350,7 @@ export default function FarmScreen() {
                 <Plus {...G} src={IMG.plus} x={612} onPress={() => router.push({ pathname: "/(tabs)/assets", params: { deposit: "1" } } as never)} />
                 {/* رصيد USDT */}
                 <Pill {...G} x0={700} x1={870} value="" />
-                <Text pointerEvents="none" style={{ position: "absolute", left: X(708), top: Y(28), width: 30 * u, height: 34 * u, lineHeight: 34 * u, textAlign: "center", fontSize: 22 * u, fontWeight: "900", color: "#26A17B", textShadowColor: "#fff", textShadowRadius: 2 }}>₮</Text>
+                <At {...G} src={IMG.usdt} x={676} y={28} w={52} h={52} />
                 <Num {...G} cx={795} value={fmt(usdtBal)} width={110} />
                 <Plus {...G} src={IMG.plus2} x={845} onPress={() => router.push({ pathname: "/(tabs)/assets", params: { deposit: "1" } } as never)} />
                 {/* عدد الحيوانات */}
