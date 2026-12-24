@@ -242,15 +242,13 @@ export default function LuckyWheelScreen() {
             <Image source={A.close} style={{ width: "100%", height: "100%" }} resizeMode="contain" />
           </Pressable>
 
-          {/* لوحة جوائز العجلة */}
+          {/* لوحة جوائز العجلة — أيقونات المنتجات فقط بدون نصوص أو نسب */}
           <View style={s.prizePanel}>
             <View style={s.prizeInner}>
               {PRIZE_ROWS.map((r) => (
                 <View key={r.key} style={s.prizeRow}>
-                  <View style={s.prizeIconBox}><Image source={PRIZE_IMG[r.key]} style={{ height: 74 * sc, width: Math.min(96, 74 * PRIZE_AR[r.key]) * sc }} resizeMode="contain" /></View>
-                  <View style={s.prizeText}>
-                    <Text style={s.prizeName}>{r.name}</Text>
-                    <Text style={s.prizeDetail}>{r.detail}</Text>
+                  <View style={s.prizeIconBox}>
+                    <Image source={PRIZE_IMG[r.key]} style={{ height: 74 * sc, width: Math.min(96, 74 * PRIZE_AR[r.key]) * sc }} resizeMode="contain" />
                   </View>
                 </View>
               ))}
@@ -337,8 +335,8 @@ const RAW: Record<string, Record<string, any>> = {
   root: { flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: "#3c7a2a", overflow: "hidden" },
   prizePanel: { position: "absolute", left: 782, top: 292, width: 505, height: 660, borderRadius: 30, backgroundColor: WOOD, borderWidth: 6, borderColor: WOOD_DARK, padding: 18, paddingTop: 54 },
   prizeInner: { flex: 1, borderRadius: 20, backgroundColor: CREAM, padding: 10, justifyContent: "space-between", borderWidth: 3, borderColor: "#E7B65E" },
-  prizeRow: { flexDirection: "row-reverse", alignItems: "center", backgroundColor: ROW, borderRadius: 18, height: 88, paddingHorizontal: 12 },
-  prizeIconBox: { width: 104, height: 80, alignItems: "center", justifyContent: "center" },
+  prizeRow: { flexDirection: "row", alignItems: "center", justifyContent: "center", backgroundColor: ROW, borderRadius: 18, height: 88, paddingHorizontal: 12 },
+  prizeIconBox: { width: 120, height: 80, alignItems: "center", justifyContent: "center" },
   prizeText: { flex: 1, paddingHorizontal: 10 },
   prizeName: { fontSize: 30, fontWeight: "900", color: INK, textAlign: "right" },
   prizeDetail: { fontSize: 21, fontWeight: "700", color: "#8A5A2B", textAlign: "right" },
