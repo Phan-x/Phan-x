@@ -39,6 +39,7 @@ import {
 
 import { ENV } from "./_core/env";
 import { TRADE_DAILY_RATE } from "../constants/cwaax";
+import { ensureMissionSchema, recordMissionAction } from "./missions";
 import { ensureWheelSchema, grantReferralSpinOnFirstAnimal } from "./wheel-core";
 
 let _db: ReturnType<typeof drizzle> | null = null;
@@ -3148,6 +3149,7 @@ export async function plantCrop(userId: number, cropType: string) {
   if (!db) throw new Error("Database not available");
   if (!CROP_TYPES.includes(cropType as CropType)) throw new TRPCError({ code: "BAD_REQUEST", message: "نوع المحصول غير معروف" });
   await ensureFarmSchema(db);
+  await ensureMissionSchema(db);
   return db.transaction(async (tx) => {
     await ensureUserCropRows(tx, userId);
     const field = (await tx.select().from(farmCropFields).where(and(eq(farmCropFields.userId, userId), eq(farmCropFields.cropType, cropType))).limit(1))[0];
@@ -3161,6 +3163,7 @@ export async function plantCrop(userId: number, cropType: string) {
     }
     const readyAt = new Date(now.getTime() + CROP_GROW_MS);
     await tx.update(farmCropFields).set({ plantedAt: now, readyAt }).where(eq(farmCropFields.id, field.id));
+    await recordMissionAction(tx, userId, "plant");
     return { success: true, cropType, cropName: CROP_NAMES[cropType], readyAt: readyAt.toISOString() };
   });
 }
@@ -3194,6 +3197,7 @@ export async function feedFarmAnimal(userId: number, animalId: number, cropType:
   if (!db) throw new Error("Database not available");
   if (!CROP_TYPES.includes(cropType as CropType)) throw new TRPCError({ code: "BAD_REQUEST", message: "نوع الطعام غير معروف" });
   await ensureFarmSchema(db);
+  await ensureMissionSchema(db);
   return db.transaction(async (tx) => {
     const animal = (await tx.select().from(farmAnimals).where(and(eq(farmAnimals.id, animalId), eq(farmAnimals.userId, userId), eq(farmAnimals.active, true))).limit(1))[0];
     if (!animal) throw new TRPCError({ code: "BAD_REQUEST", message: "الحيوان غير موجود" });
@@ -3208,6 +3212,7 @@ export async function feedFarmAnimal(userId: number, animalId: number, cropType:
       throw new TRPCError({ code: "BAD_REQUEST", message: `لا يوجد ${CROP_NAMES[cropType] ?? cropType} كافٍ في المخزن. ازرع واحصد أولاً.` });
     }
     await tx.update(farmCropStock).set({ quantity: sql`${farmCropStock.quantity} - ${FEED_COST}` }).where(and(eq(farmCropStock.id, stock.id), gte(farmCropStock.quantity, FEED_COST)));
+    await recordMissionAction(tx, userId, "feed");
     const now = new Date();
     await tx.update(farmAnimals).set({ lastFedAt: now }).where(eq(farmAnimals.id, animal.id));
     return {
