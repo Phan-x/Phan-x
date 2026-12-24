@@ -652,7 +652,7 @@ export default function WalletScreen() {
                 <Field label={`عنوان محفظتك على شبكة ${wNet?.name ?? ""}`} value={wAddr} onChangeText={setWAddr} autoCapitalize="none" autoCorrect={false} placeholder="الصق عنوان المحفظة" />
                 {wAddrT && !wAddrOk ? <Text style={[st.warn, rtl]}>هذا العنوان لا يطابق صيغة شبكة {wNet?.name}. اختر الشبكة الصحيحة أو صحّح العنوان — لن يُقبل السحب.</Text> : null}
                 {wAddrT && wAddrOk && wNet?.sameAddressFormatAs ? <Text style={[st.amber, rtl]}>عناوين {wNet.name} و{wNet.sameAddressFormatAs} متشابهة الصيغة؛ تأكد أن محفظتك تستقبل على {wNet.name} تحديداً.</Text> : null}
-                <Text style={[st.hint, rtl]}>الحد الأدنى للسحب {wMin} USDT. يُخصم المبلغ فور إرسال الطلب ويبقى «قيد الانتظار» حتى تراجعه الإدارة وتُرسل المبلغ؛ وإذا رُفض يُعاد إلى رصيدك. رسوم الشبكة المعروضة تقديرية.</Text>
+                <Text style={[st.hint, rtl]}>الحد الأدنى للسحب {wMin} USDT. يُخصم المبلغ فور إرسال الطلب ويبقى «قيد الانتظار».{"\n"}ملاحظة: تستغرق عملية السحب مدة تصل إلى 24 ساعة حتى تتم معالجة الطلب وإرسال المبلغ ووصوله إلى محفظتك.</Text>
               </>
             )}
           </Sheet>
