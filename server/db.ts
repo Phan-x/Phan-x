@@ -2937,8 +2937,7 @@ const FARM_DDL: string[] = [
   `CREATE INDEX IF NOT EXISTS farm_productions_pending_idx ON farm_productions ("animalId", "collectedAt")`,
   `CREATE UNIQUE INDEX IF NOT EXISTS farm_one_pending_product_per_animal ON farm_productions ("animalId") WHERE "collectedAt" IS NULL`,
   `ALTER TABLE farm_productions ADD COLUMN IF NOT EXISTS "soldAt" TIMESTAMP`,
-  // المنتجات التي جُمعت سابقاً (قبل نظام المخزن) اعتُبرت مبيعة مسبقاً حتى لا تُباع مرتين — يُنفَّذ مرة واحدة عند الإقلاع
-  `UPDATE farm_productions SET "soldAt" = "collectedAt" WHERE "collectedAt" IS NOT NULL AND "soldAt" IS NULL`,
+  // البيع يدوي فقط من المخزن — لا يُضبط soldAt تلقائياً عند الجمع أو عند تحميل الحالة
   // إطعام / مرض الحيوانات
   `ALTER TABLE farm_animals ADD COLUMN IF NOT EXISTS "lastFedAt" TIMESTAMP`,
   `ALTER TABLE farm_animals ADD COLUMN IF NOT EXISTS "sickAt" TIMESTAMP`,
