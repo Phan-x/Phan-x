@@ -219,12 +219,30 @@ export default function FarmScreen() {
   const usdtBal = Number(state.data?.usdt ?? 0);
   const collected = productions.length - pending.length;
   const sickCount = animals.filter((a: any) => a.isSick).length;
-  const tasks = [
-    { t: "اشترِ أول حيوان من المتجر", ok: animals.length >= 1 },
-    { t: "امتلك 3 حيوانات", ok: animals.length >= 3 },
-    { t: "اجمع أول منتج", ok: collected >= 1 },
-  ];
+  const missions = trpc.farm.missions.useQuery(undefined, { enabled: !!user, refetchInterval: 8000, refetchOnWindowFocus: true });
+  useEffect(() => { if (tasksOpen) missions.refetch(); }, [tasksOpen]);
+  const claim = trpc.farm.claimMission.useMutation({
+    onSuccess: (r) => setToast(`تمت إضافة ${r.amount} عملة مزرعة`),
+    onError: (e) => setToast(e.message),
+    onSettled: () => Promise.all([utils.farm.missions.invalidate(), utils.farm.state.invalidate()]),
+  });
+  const m = missions.data;
+  const second = !!m?.starterClaimed;
+  const tasks: { t: string; ok: boolean; invite?: boolean }[] = second
+    ? [
+        { t: "قم بإطعام الحيوانات", ok: !!m?.fed },
+        { t: `ادعُ 5 أشخاص يشتري كل منهم حيواناً (${m?.invites ?? 0}/5) — المكافأة: 1000 عملة`, ok: (m?.invites ?? 0) >= 5, invite: true },
+        { t: "قم بزراعة المحاصيل في المزرعة", ok: !!m?.planted },
+      ]
+    : [
+        { t: "اشترِ أول حيوان من المتجر", ok: !!m?.bought },
+        { t: "امتلك حيواناً واحداً فقط", ok: !!m?.owns },
+        { t: "اجمع أول منتج", ok: !!m?.collected },
+      ];
   const done = tasks.filter((t) => t.ok).length;
+  const claimKey = second ? "invite5" : "starter";
+  const claimed = second && !!m?.inviteClaimed;
+  const canClaim = !!m && !claimed && (second ? m.invites >= 5 : done === 3);
   const level = 1 + Math.floor(animals.length / 3);
   const prog = (animals.length % 3) / 3;
   const doCollect = (x: number, y: number, id: number) => { lastPos.current = { x: x * sc, y: y * sc }; collect.mutate({ productionId: id }); };
@@ -428,9 +446,14 @@ export default function FarmScreen() {
       <Modal visible={tasksOpen} transparent animationType="fade" onRequestClose={() => setTasksOpen(false)}>
         <View style={s.modalBg}><View style={s.modal}>
           <View style={s.modalHead}><Text style={s.modalTitle}>المهام ({done}/3)</Text><Pressable onPress={() => setTasksOpen(false)} style={s.close}><Text style={s.closeText}>×</Text></Pressable></View>
-          {tasks.map((t) => (
-            <View key={t.t} style={s.row}><View style={[s.check, t.ok && { backgroundColor: "#46C13A", borderColor: "#2E8F25" }]}><Text style={{ color: "#fff", fontWeight: "900" }}>{t.ok ? "✓" : ""}</Text></View><Text style={[s.rowTitle, { flex: 1 }]}>{t.t}</Text></View>
-          ))}
+          <ScrollView contentContainerStyle={{ gap: 10 }}>
+            {tasks.map((t) => (
+              <Pressable key={t.t} disabled={!t.invite || t.ok} onPress={() => { setTasksOpen(false); router.push("/referral"); }} style={s.row}><View style={[s.check, t.ok && { backgroundColor: "#46C13A", borderColor: "#2E8F25" }]}><Text style={{ color: "#fff", fontWeight: "900" }}>{t.ok ? "✓" : ""}</Text></View><Text style={[s.rowTitle, { flex: 1 }]}>{t.t}</Text></Pressable>
+            ))}
+            <Pressable disabled={!canClaim || claim.isPending} onPress={() => claim.mutate({ mission: claimKey })} style={{ backgroundColor: canClaim ? "#46C13A" : "#C7C3B8", borderRadius: 14, paddingVertical: 10, alignItems: "center" }}>
+              <Text style={{ color: "#fff", fontWeight: "900", fontSize: 15 }}>{claimed ? "تم استلام المكافأة ✓" : `استلم المكافأة (${second ? 1000 : 500} عملة مزرعة)`}</Text>
+            </Pressable>
+          </ScrollView>
         </View></View>
       </Modal>
     </ScreenContainer>
