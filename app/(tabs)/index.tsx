@@ -1,3318 +1,507 @@
-import { randomUUID } from "node:crypto";
-import { TRPCError } from "@trpc/server";
-import { AsyncLocalStorage } from "node:async_hooks";
-
-import {
-  and,
-  desc,
-  eq,
-  gte,
-  inArray,
-  like,
-  or,
-  sql,
-} from "drizzle-orm";
-
-import { drizzle } from "drizzle-orm/postgres-js";
-import postgres from "postgres";
-
-import {
-  InsertUser,
-  auditLogs,
-  depositRequests,
-  farmAnimalCatalog,
-  farmAnimals,
-  farmCropFields,
-  farmCropStock,
-  farmCureGrants,
-  farmProductions,
-  notificationReads,
-  notifications,
-  referralRewards,
-  transactions,
-  tradeContracts,
-  tradePayouts,
-  users,
-  walletBalances,
-  withdrawalRequests,
-} from "../drizzle/schema";
-
-import { ENV } from "./_core/env";
-import { TRADE_DAILY_RATE } from "../constants/cwaax";
-import { ensureWheelSchema, grantReferralSpinOnFirstAnimal } from "./wheel-core";
-
-let _db: ReturnType<typeof drizzle> | null = null;
-let _databaseUrl = "";
-
-type PgClient = ReturnType<typeof postgres>;
-type Db = ReturnType<typeof drizzle>;
-
-/*
- * Cloudflare Workers forbid re-using a network connection that was opened
- * by a different request ("Cannot perform I/O on behalf of a different
- * request"). A module-level client shared between fetch requests and the
- * cron job makes a request wait forever on a socket owned by another
- * request; Cloudflare then kills it and returns its own HTML error page
- * — which the app reports as `Unexpected token '<', "<!DOCTYPE"...`.
- *
- * The fix (per Cloudflare's Hyperdrive guidance) is one client PER
- * request/invocation. Hyperdrive is the real connection pool, so creating
- * a postgres.js client per request is cheap.
- */
-type DbScope = { db: Db; clients: PgClient[]; url: string };
-const dbScope = new AsyncLocalStorage<DbScope>();
-
-function openClient(url: string): { client: PgClient; db: Db } {
-  const client = postgres(url, {
-    prepare: false, // Supabase transaction pooler (PgBouncer)
-    max: 3,
-    idle_timeout: 20,
-    connect_timeout: 10,
-    max_lifetime: 60 * 30,
-  });
-  return { client, db: drizzle(client) };
-}
-
-/** Run `fn` (one Worker fetch/scheduled invocation) with its own DB client. */
-export async function runWithDatabase<T>(
-  databaseUrl: string,
-  fn: () => Promise<T>,
-  ctx?: { waitUntil(promise: Promise<unknown>): void },
-): Promise<T> {
-  const { client, db } = openClient(databaseUrl);
-  const scope: DbScope = { db, clients: [client], url: databaseUrl };
-  try {
-    return await dbScope.run(scope, fn);
-  } finally {
-    const closing = Promise.allSettled(
-      scope.clients.map((c) => c.end({ timeout: 5 })),
-    );
-    if (ctx) ctx.waitUntil(closing);
-  }
-}
-
-export function configureDatabase(databaseUrl: string) {
-  if (databaseUrl && databaseUrl !== _databaseUrl) {
-    _databaseUrl = databaseUrl;
-    _db = null;
-  }
-}
-
-export async function getDb() {
-  const scoped = dbScope.getStore();
-  if (scoped) {
-    return scoped.db;
-  }
-
-  if (_db) {
-    return _db;
-  }
-
-  const databaseUrl =
-    _databaseUrl ||
-    process.env.DATABASE_URL ||
-    ENV.databaseUrl;
-
-  if (!databaseUrl) {
-    console.warn(
-      "[Database] DATABASE_URL is not configured",
-    );
-
-    return null;
-  }
-
-  try {
-    /*
-     * Supabase Transaction Pooler uses PgBouncer
-     * in transaction mode.
-     *
-     * Prepared statements must therefore be disabled.
-     *
-     * Hyperdrive already maintains a shared connection pool at the
-     * edge, so each Worker isolate only needs a handful of local
-     * connections. Keeping `max` low avoids hitting Supabase's
-     * connection limit when many isolates run in parallel, which is
-     * what caused intermittent "Failed query" errors during login.
-     */
-    const client = postgres(databaseUrl, {
-      prepare: false,
-      max: 3,
-      idle_timeout: 20,
-      connect_timeout: 10,
-      max_lifetime: 60 * 30,
-    });
-
-    _db = drizzle(client);
-
-    console.log(
-      "[Database] PostgreSQL connection initialized",
-    );
-
-    return _db;
-  } catch (error) {
-    console.error(
-      "[Database] Failed to initialize connection:",
-      error,
-    );
-
-    _db = null;
-
-    return null;
-  }
-}
-
-/* =========================
-   USERS
-========================= */
-
-export async function upsertUser(
-  user: InsertUser,
-): Promise<void> {
-  if (!user.openId) {
-    throw new Error(
-      "User openId is required for upsert",
-    );
-  }
-
-  const db = await getDb();
-
-  if (!db) {
-    throw new Error(
-      "Database is not available",
-    );
-  }
-
-  const values: InsertUser = {
-    openId: user.openId,
-  };
-
-  const updateSet: Record<
-    string,
-    unknown
-  > = {};
-
-  for (const field of [
-    "name",
-    "username",
-    "email",
-    "loginMethod",
-    "passwordHash",
-  ] as const) {
-    if (user[field] !== undefined) {
-      values[field] =
-        user[field] ?? null;
-
-      updateSet[field] =
-        user[field] ?? null;
-    }
-  }
-
-  if (user.lastSignedIn !== undefined) {
-    values.lastSignedIn =
-      user.lastSignedIn;
-
-    updateSet.lastSignedIn =
-      user.lastSignedIn;
-  }
-
-  if (user.role !== undefined) {
-    values.role = user.role;
-    updateSet.role = user.role;
-  } else if (
-    user.openId === ENV.ownerOpenId
-  ) {
-    values.role = "admin";
-    updateSet.role = "admin";
-  }
-
-  if (!values.lastSignedIn) {
-    values.lastSignedIn = new Date();
-  }
-
-  if (!Object.keys(updateSet).length) {
-    updateSet.lastSignedIn =
-      new Date();
-  }
-
-  updateSet.updatedAt =
-    new Date();
-
-  await db
-    .insert(users)
-    .values(values)
-    .onConflictDoUpdate({
-      target: users.openId,
-      set: updateSet,
-    });
-}
-
-/*
- * Transient network/connection failures between the Worker and
- * Hyperdrive (e.g. a pooled connection that Supabase closed while
- * idle) can make a single query fail even though the database itself
- * is healthy. A single retry does not always land on a healthy
- * connection when Supabase is under momentary pressure — this was
- * observed to surface as a misleading "not admin (10002)" error on
- * admin actions, because a fully-exhausted retry gets swallowed by
- * createContext() and treated as "no session". Retrying up to 3
- * times total, with a short increasing delay, gives the postgres.js
- * client more chances to open a fresh, healthy connection before we
- * give up and let the real error propagate.
- */
-const DB_RETRY_ATTEMPTS = 3;
-const DB_RETRY_DELAY_MS = 150;
-
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-async function withDbRetry<T>(operation: () => Promise<T>): Promise<T> {
-  let lastError: unknown;
-
-  for (let attempt = 1; attempt <= DB_RETRY_ATTEMPTS; attempt++) {
-    try {
-      return await operation();
-    } catch (error) {
-      lastError = error;
-      const isLastAttempt = attempt === DB_RETRY_ATTEMPTS;
-
-      console.warn(
-        `[Database] Query failed (attempt ${attempt}/${DB_RETRY_ATTEMPTS})${isLastAttempt ? ", giving up:" : ", retrying:"}`,
-        error instanceof Error ? error.message : error,
-      );
-
-      if (!isLastAttempt) {
-        await delay(DB_RETRY_DELAY_MS * attempt);
-      }
-    }
-  }
-
-  throw lastError;
-}
-
-/*
- * Retries a DB operation and, after a failure, opens a brand-new client so
- * the next attempt does not reuse a dead connection. Used on the login /
- * registration / session-lookup path.
- */
-async function withFreshDbRetry<T>(
-  operation: (db: Db) => Promise<T>,
-): Promise<T | undefined> {
-  let lastError: unknown;
-
-  for (let attempt = 1; attempt <= DB_RETRY_ATTEMPTS; attempt++) {
-    try {
-      const db = await getDb();
-      if (!db) return undefined;
-      return await operation(db);
-    } catch (error) {
-      lastError = error;
-      console.warn(
-        `[Database] Query failed (attempt ${attempt}/${DB_RETRY_ATTEMPTS}):`,
-        error instanceof Error ? error.message : error,
-      );
-
-      // Drop the (possibly dead) client so the next attempt reconnects.
-      const scoped = dbScope.getStore();
-      if (scoped) {
-        const fresh = openClient(scoped.url);
-        scoped.clients.push(fresh.client);
-        scoped.db = fresh.db;
-      } else {
-        _db = null;
-      }
-
-      if (attempt < DB_RETRY_ATTEMPTS) {
-        await delay(DB_RETRY_DELAY_MS * attempt);
-      }
-    }
-  }
-
-  throw lastError;
-}
-
-export async function getUserByEmailOrUsername(
-  identifier: string,
-) {
-  return withFreshDbRetry(async (db) => (
-    await db
-      .select()
-      .from(users)
-      .where(
-        or(
-          eq(users.email, identifier.toLowerCase()),
-          eq(users.username, identifier),
-          eq(users.phone, identifier),
-        ),
-      )
-      .limit(1)
-  )[0]);
-}
-
-export async function getUserByEmail(
-  email: string,
-) {
-  return withFreshDbRetry(async (db) => (
-    await db.select().from(users)
-      .where(eq(users.email, email.toLowerCase()))
-      .limit(1)
-  )[0]);
-}
-
-export async function getUserByPhone(
-  phone: string,
-) {
-  return withFreshDbRetry(async (db) => (
-    await db.select().from(users)
-      .where(eq(users.phone, phone))
-      .limit(1)
-  )[0]);
-}
-
-export async function getUserByUsername(
-  username: string,
-) {
-  return withFreshDbRetry(async (db) => (
-    await db.select().from(users)
-      .where(eq(users.username, username))
-      .limit(1)
-  )[0]);
-}
-
-export async function getUserByReferralCode(
-  code: string,
-) {
-  return withFreshDbRetry(async (db) => (
-    await db.select().from(users)
-      .where(eq(users.referralCode, code.trim().toUpperCase()))
-      .limit(1)
-  )[0]);
-}
-
-// Charset avoids visually-ambiguous characters (0/O, 1/I/L) so codes are
-// easy to read aloud and type back in by hand.
-const REFERRAL_CODE_CHARSET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
-
-function randomReferralSuffix(length: number): string {
-  let out = "";
-  for (let i = 0; i < length; i++) {
-    out += REFERRAL_CODE_CHARSET[Math.floor(Math.random() * REFERRAL_CODE_CHARSET.length)];
-  }
-  return out;
-}
-
-/**
- * Generates a short, random, brand-prefixed referral code (e.g.
- * "CW-7F3K9Q") that carries no personal information (unlike the old
- * username-derived format), and makes sure it isn't already taken.
- */
-async function generateUniqueReferralCode(): Promise<string> {
-  for (let attempt = 0; attempt < 8; attempt++) {
-    // Codes get a touch longer on retry, in the extremely unlikely event
-    // of repeated collisions, so this always terminates with something unique.
-    const code = `CW-${randomReferralSuffix(6 + Math.floor(attempt / 3))}`;
-    if (!(await getUserByReferralCode(code))) return code;
-  }
-  // Practically unreachable, but guarantees a unique value regardless.
-  return `CW-${randomReferralSuffix(10)}`;
-}
-
-export async function createLocalUser(
-  data: {
-    name: string;
-    username: string;
-    email: string;
-    passwordHash: string;
-    referralCode?: string;
-    phone?: string;
-  },
-) {
-  // Generated once, outside the retry loop, so a retry can detect whether
-  // an earlier attempt already committed (idempotent insert).
-  const openId = `local_${randomUUID()}`;
-
-  // The user's own referral code is a short random code (e.g. "CW-7F3K9Q"),
-  // not derived from their username, so it doesn't leak it to strangers.
-  const ownReferralCode = await generateUniqueReferralCode();
-
-  let referredById: number | undefined;
-
-  if (data.referralCode?.trim()) {
-    const inviter = await getUserByReferralCode(data.referralCode);
-    if (inviter) {
-      referredById = inviter.id;
-    }
-  }
-
-  const user = await withFreshDbRetry(async (db) => {
-    const existing = (
-      await db.select().from(users).where(eq(users.openId, openId)).limit(1)
-    )[0];
-    if (existing) return existing;
-
-    const inserted = await db
-      .insert(users)
-      .values({
-        openId,
-        name: data.name,
-        username: data.username,
-        email: data.email.toLowerCase(),
-        phone: data.phone || undefined,
-        passwordHash: data.passwordHash,
-        loginMethod: "email",
-        role: "user",
-        referralCode: ownReferralCode,
-        referredById,
-      })
-      .returning({ id: users.id });
-
-    const id = inserted[0]?.id ?? 0;
-
-    return (
-      await db.select().from(users).where(eq(users.id, id)).limit(1)
-    )[0];
-  });
-
-  if (!user) throw new Error("Database not available");
-  return user;
-}
-
-export async function getUserByOpenId(
-  openId: string,
-) {
-  return withFreshDbRetry(async (db) => (
-    await db.select().from(users)
-      .where(eq(users.openId, openId))
-      .limit(1)
-  )[0]);
-}
-
-export async function updateUserLastSignedIn(
-  userId: number,
-) {
-  const db = await getDb();
-
-  if (!db) {
-    return;
-  }
-
-  await db
-    .update(users)
-    .set({
-      lastSignedIn: new Date(),
-      updatedAt: new Date(),
-    })
-    .where(eq(users.id, userId));
-}
-
-export async function updateUserPassword(
-  userId: number,
-  passwordHash: string,
-) {
-  const db = await getDb();
-
-  if (!db) {
-    throw new Error(
-      "Database not available",
-    );
-  }
-
-  await db
-    .update(users)
-    .set({
-      passwordHash,
-      updatedAt: new Date(),
-    })
-    .where(eq(users.id, userId));
-}
-
-/* =========================
-   ADMIN USERS
-========================= */
-
-export async function listUsers(
-  search?: string,
-) {
-  const db = await getDb();
-
-  if (!db) {
-    return [];
-  }
-
-  const term = search?.trim();
-  const pattern = term ? `%${term}%` : null;
-
-  const rows = await (pattern
-    ? db
-        .select()
-        .from(users)
-        .where(
-          or(
-            like(users.name, pattern),
-            like(users.username, pattern),
-            like(users.email, pattern),
-            like(users.openId, pattern),
-          ),
-        )
-        .orderBy(desc(users.createdAt))
-    : db.select().from(users).orderBy(desc(users.createdAt)));
-
-  if (!rows.length) {
-    return [];
-  }
-
-  const ids = rows.map((u) => u.id);
-
-  // Direct (level-1) referral count per user, in a single grouped query
-  // instead of one query per row.
-  const referralCounts = await db
-    .select({
-      referredById: users.referredById,
-      count: sql<string>`count(*)`,
-    })
-    .from(users)
-    .where(inArray(users.referredById, ids))
-    .groupBy(users.referredById);
-
-  const referralCountMap = new Map<number, number>();
-  for (const row of referralCounts) {
-    if (row.referredById != null) {
-      referralCountMap.set(row.referredById, Number(row.count));
-    }
-  }
-
-  // Total referral earnings (all 3 levels combined) per user.
-  const earnings = await db
-    .select({
-      referrerId: referralRewards.referrerId,
-      total: sql<string>`coalesce(sum(${referralRewards.commission}), 0)`,
-    })
-    .from(referralRewards)
-    .where(inArray(referralRewards.referrerId, ids))
-    .groupBy(referralRewards.referrerId);
-
-  const earningsMap = new Map<number, number>();
-  for (const row of earnings) {
-    earningsMap.set(row.referrerId, Number(row.total));
-  }
-
-  // Wallet balances per user (small table, fine to fetch in bulk).
-  const balances = await db
-    .select()
-    .from(walletBalances)
-    .where(inArray(walletBalances.userId, ids));
-
-  const balanceMap = new Map<number, { currency: string; amount: string }[]>();
-  for (const b of balances) {
-    const list = balanceMap.get(b.userId) ?? [];
-    list.push({ currency: b.currency, amount: b.amount });
-    balanceMap.set(b.userId, list);
-  }
-
-  return rows.map((u) => ({
-    ...u,
-    directReferrals: referralCountMap.get(u.id) ?? 0,
-    totalReferralEarnings: earningsMap.get(u.id) ?? 0,
-    balances: balanceMap.get(u.id) ?? [],
-  }));
-}
-
-/* =========================
-   ADMIN: USER DETAIL
-========================= */
-
-export async function getAdminUserDetail(userId: number) {
-  const db = await getDb();
-
-  if (!db) {
-    return null;
-  }
-
-  const user = (
-    await db.select().from(users).where(eq(users.id, userId)).limit(1)
-  )[0];
-
-  if (!user) {
-    return null;
-  }
-
-  const [referral, balances, recentTransactions, invitedBy] = await Promise.all([
-    getReferralStats(userId),
-    db
-      .select()
-      .from(walletBalances)
-      .where(eq(walletBalances.userId, userId)),
-    db
-      .select()
-      .from(transactions)
-      .where(eq(transactions.userId, userId))
-      .orderBy(desc(transactions.createdAt))
-      .limit(20),
-    // من دعا هذا المستخدم (إن وُجد referredById)
-    user.referredById
-      ? db
-          .select({
-            id: users.id,
-            name: users.name,
-            username: users.username,
-            email: users.email,
-            referralCode: users.referralCode,
-          })
-          .from(users)
-          .where(eq(users.id, user.referredById))
-          .limit(1)
-          .then((rows) => rows[0] ?? null)
-      : Promise.resolve(null),
-  ]);
-
-  return { user, referral, balances, recentTransactions, invitedBy };
-}
-
-/* =========================
-   ADMIN: BAN / UNBAN
-========================= */
-
-export async function banUser(userId: number, reason?: string) {
-  const db = await getDb();
-
-  if (!db) {
-    throw new Error("Database not available");
-  }
-
-  await db
-    .update(users)
-    .set({
-      isBanned: true,
-      bannedReason: reason ?? null,
-      bannedAt: new Date(),
-      updatedAt: new Date(),
-    })
-    .where(eq(users.id, userId));
-}
-
-export async function unbanUser(userId: number) {
-  const db = await getDb();
-
-  if (!db) {
-    throw new Error("Database not available");
-  }
-
-  await db
-    .update(users)
-    .set({
-      isBanned: false,
-      bannedReason: null,
-      bannedAt: null,
-      updatedAt: new Date(),
-    })
-    .where(eq(users.id, userId));
-}
-
-/* =========================
-   GLOBAL WITHDRAWAL LOCK (all users, timed)
-   يُخزَّن في جدول app_settings (يُنشأ تلقائياً عند أول استخدام، بدون migration)
-========================= */
-
-const GLOBAL_LOCK_KEY = "global_withdrawal_lock_until";
-let settingsTableReady = false;
-
-async function ensureSettingsTable(db: any) {
-  if (settingsTableReady) return;
-  await db.execute(sql`
-    CREATE TABLE IF NOT EXISTS app_settings (
-      key text PRIMARY KEY,
-      value text NOT NULL,
-      updated_at timestamptz NOT NULL DEFAULT now()
-    )
-  `);
-  settingsTableReady = true;
-}
-
-/**
- * القفل العام يسري فقط على الحسابات التي أُنشئت قبل لحظة تفعيله (lockedAt).
- * أي حساب جديد يُنشأ بعد التفعيل لا يتأثر ويسحب بشكل طبيعي.
- * يرجع { until, lockedAt } إن كان القفل ساري المفعول، وإلا null.
- */
-export async function getGlobalWithdrawalLock(): Promise<{ until: Date; lockedAt: Date } | null> {
-  const db = await getDb();
-  if (!db) return null;
-  try {
-    await ensureSettingsTable(db);
-    const rows: any = await db.execute(
-      sql`SELECT value FROM app_settings WHERE key = ${GLOBAL_LOCK_KEY} LIMIT 1`,
-    );
-    const list = Array.isArray(rows) ? rows : rows?.rows ?? [];
-    const value = list[0]?.value;
-    if (!value) return null;
-    let until: Date;
-    let lockedAt: Date;
-    try {
-      const parsed = JSON.parse(value);
-      until = new Date(parsed.until);
-      lockedAt = new Date(parsed.lockedAt);
-    } catch {
-      until = new Date(value); // صيغة قديمة: تاريخ فقط
-      lockedAt = new Date(until.getTime() - 30 * 24 * 60 * 60 * 1000);
-    }
-    return until.getTime() > Date.now() ? { until, lockedAt } : null;
-  } catch (error) {
-    console.error("[globalWithdrawalLock] read failed", error);
-    return null;
-  }
-}
-
-export async function setGlobalWithdrawalLock(days: number): Promise<Date> {
-  const db = await getDb();
-  if (!db) throw new Error("Database not available");
-  await ensureSettingsTable(db);
-  const lockedAt = new Date();
-  const until = new Date(lockedAt.getTime() + days * 24 * 60 * 60 * 1000);
-  const payload = JSON.stringify({ until: until.toISOString(), lockedAt: lockedAt.toISOString() });
-  await db.execute(sql`
-    INSERT INTO app_settings (key, value, updated_at)
-    VALUES (${GLOBAL_LOCK_KEY}, ${payload}, now())
-    ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()
-  `);
-  await db.execute(sql`DELETE FROM app_settings WHERE key LIKE 'global_lock_exempt:%'`);
-  return until;
-}
-
-/** مستخدمون فتح لهم الأدمن السحب بشكل خاص أثناء القفل العام */
-export async function getGlobalLockExemptIds(): Promise<Set<number>> {
-  const db = await getDb();
-  const ids = new Set<number>();
-  if (!db) return ids;
-  try {
-    await ensureSettingsTable(db);
-    const rows: any = await db.execute(sql`SELECT key FROM app_settings WHERE key LIKE 'global_lock_exempt:%'`);
-    const list = Array.isArray(rows) ? rows : rows?.rows ?? [];
-    for (const r of list) {
-      const id = Number(String(r.key).split(":")[1]);
-      if (Number.isFinite(id)) ids.add(id);
-    }
-  } catch (error) {
-    console.error("[globalLockExempt] read failed", error);
-  }
-  return ids;
-}
-
-export async function setGlobalLockExempt(userId: number, exempt: boolean) {
-  const db = await getDb();
-  if (!db) return;
-  await ensureSettingsTable(db);
-  const key = `global_lock_exempt:${userId}`;
-  if (exempt) {
-    await db.execute(sql`
-      INSERT INTO app_settings (key, value, updated_at) VALUES (${key}, ${"1"}, now())
-      ON CONFLICT (key) DO UPDATE SET updated_at = now()
-    `);
-  } else {
-    await db.execute(sql`DELETE FROM app_settings WHERE key = ${key}`);
-  }
-}
-
-export async function clearGlobalWithdrawalLock() {
-  const db = await getDb();
-  if (!db) throw new Error("Database not available");
-  await ensureSettingsTable(db);
-  await db.execute(sql`DELETE FROM app_settings WHERE key = ${GLOBAL_LOCK_KEY}`);
-  await db.execute(sql`DELETE FROM app_settings WHERE key LIKE 'global_lock_exempt:%'`);
-}
-
-export async function lockWithdrawal(userId: number) {
-  const db = await getDb();
-
-  if (!db) {
-    throw new Error("Database not available");
-  }
-
-  await db
-    .update(users)
-    .set({
-      withdrawalLocked: true,
-      updatedAt: new Date(),
-    })
-    .where(eq(users.id, userId));
-}
-
-export async function unlockWithdrawal(userId: number) {
-  const db = await getDb();
-
-  if (!db) {
-    throw new Error("Database not available");
-  }
-
-  await db
-    .update(users)
-    .set({
-      withdrawalLocked: false,
-      updatedAt: new Date(),
-    })
-    .where(eq(users.id, userId));
-
-  // احذف مدة القفل المؤقت (إن وُجدت)، واستثنِ الحساب من القفل العام إن كان فعّالاً
-  try {
-    await ensureSettingsTable(db);
-    await db.execute(sql`DELETE FROM app_settings WHERE key = ${`user_withdrawal_lock_until:${userId}`}`);
-    if (await getGlobalWithdrawalLock()) await setGlobalLockExempt(userId, true);
-  } catch (error) {
-    console.error("[unlockWithdrawal] clear timed lock failed", error);
-  }
-}
-
-/** قفل سحب مستخدم واحد لعدد أيام محدد، ثم ينفتح تلقائياً */
-export async function lockWithdrawalTimed(userId: number, days: number): Promise<Date> {
-  const db = await getDb();
-  if (!db) throw new Error("Database not available");
-  await ensureSettingsTable(db);
-  const until = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
-  await db.execute(sql`
-    INSERT INTO app_settings (key, value, updated_at)
-    VALUES (${`user_withdrawal_lock_until:${userId}`}, ${until.toISOString()}, now())
-    ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()
-  `);
-  await db.update(users).set({ withdrawalLocked: true, updatedAt: new Date() }).where(eq(users.id, userId));
-  await setGlobalLockExempt(userId, false);
-  return until;
-}
-
-/**
- * هل قفل السحب الفردي ما زال ساري المفعول؟
- * - قفل مؤقت انتهت مدته → يُفتح تلقائياً ويرجع { active: false }
- * - قفل بلا مدة (قديم/دائم) → يبقى ساري حتى يفتحه الأدمن
- */
-export async function getUserWithdrawalLockState(userId: number): Promise<{ active: boolean; until: Date | null }> {
-  const db = await getDb();
-  if (!db) return { active: true, until: null };
-  try {
-    await ensureSettingsTable(db);
-    const rows: any = await db.execute(
-      sql`SELECT value FROM app_settings WHERE key = ${`user_withdrawal_lock_until:${userId}`} LIMIT 1`,
-    );
-    const list = Array.isArray(rows) ? rows : rows?.rows ?? [];
-    const value = list[0]?.value;
-    if (!value) return { active: true, until: null };
-    const until = new Date(value);
-    if (until.getTime() > Date.now()) return { active: true, until };
-    await unlockWithdrawal(userId);
-    return { active: false, until };
-  } catch (error) {
-    console.error("[getUserWithdrawalLockState] failed", error);
-    return { active: true, until: null };
-  }
-}
-
-/* =========================
-   ADMIN: BALANCE ADJUSTMENT
-========================= */
-
-export async function adminAdjustBalance(params: {
-  userId: number;
-  currency: string;
-  amount: number;
-  direction: "credit" | "debit";
-  adminId: number;
-  note?: string;
-}) {
-  const db = await getDb();
-
-  if (!db) {
-    throw new Error("Database not available");
-  }
-
-  const currency = params.currency.toUpperCase();
-
-  return db.transaction(async (tx) => {
-    const balance = (
-      await tx
-        .select()
-        .from(walletBalances)
-        .where(
-          and(
-            eq(walletBalances.userId, params.userId),
-            eq(walletBalances.currency, currency),
-          ),
-        )
-        .limit(1)
-    )[0];
-
-    if (params.direction === "debit") {
-      const current = Number(balance?.amount ?? 0);
-      if (!balance || current < params.amount) {
-        throw new Error("رصيد المستخدم غير كافٍ لإتمام هذا السحب");
-      }
-    }
-
-    const signedAmount =
-      params.direction === "credit" ? params.amount : -params.amount;
-
-    if (balance) {
-      await tx
-        .update(walletBalances)
-        .set({
-          amount: sql`${walletBalances.amount} + ${signedAmount}`,
-          updatedAt: new Date(),
-        })
-        .where(eq(walletBalances.id, balance.id));
-    } else {
-      await tx.insert(walletBalances).values({
-        userId: params.userId,
-        currency,
-        amount: params.amount.toFixed(8),
-      });
-    }
-
-    await tx.insert(transactions).values({
-      transactionId: `ADJ-${params.userId}-${Date.now()}`,
-      userId: params.userId,
-      type: params.direction === "credit" ? "deposit" : "withdrawal",
-      amount: params.amount.toFixed(8),
-      currency,
-      status: "completed",
-      adminId: params.adminId,
-    });
-
-    await tx.insert(auditLogs).values({
-      adminId: params.adminId,
-      action:
-        params.direction === "credit"
-          ? "admin_credit_balance"
-          : "admin_debit_balance",
-      entity: "user",
-      entityId: params.userId,
-      metadata: JSON.stringify({
-        currency,
-        amount: params.amount,
-        note: params.note ?? null,
-      }),
-    });
-
-    return { success: true };
-  });
-}
-
-/* =========================
-   TRADE CONTRACTS
-========================= */
-
-const TRADE_DAILY_RATE_DB = TRADE_DAILY_RATE.toFixed(6);
-const TRADE_DURATION_DAYS = 365;
-
-/*
- * All contracts, regardless of when each user started theirs, pay out
- * at the SAME daily wall-clock moment (00:00 UTC) — so every user sees
- * the exact same countdown and everyone's profit lands together. This
- * anchor never depends on `startedAt`; it only depends on `now`, so it
- * naturally stays in lockstep for every contract forever (each cycle
- * in processDueTradePayouts just adds 24h to the previous anchor,
- * landing on the same time of day again).
- */
-function nextGlobalPayoutAnchor(from: Date): Date {
-  const next = new Date(from);
-  next.setUTCHours(0, 0, 0, 0);
-  if (next.getTime() <= from.getTime()) {
-    next.setUTCDate(next.getUTCDate() + 1);
-  }
-  return next;
-}
-
-export async function listTradeContracts(userId: number) {
-  const db = await getDb();
-  if (!db) return [];
-  // عند فتح صفحة التجارة: صرف الأرباح المستحقة وإعادة ضبط العدّاد
-  try {
-    await processDueTradePayouts(new Date());
-  } catch (error) {
-    console.error("[Trade] processDue on list failed", error);
-  }
-  return db.select().from(tradeContracts)
-    .where(eq(tradeContracts.userId, userId))
-    .orderBy(desc(tradeContracts.createdAt));
-}
-
-export async function startTradeContract(params: {
-  userId: number;
-  amount: number;
-}) {
-  const db = await getDb();
-  if (!db) throw new Error("Database not available");
-
-  const amount = Number(params.amount.toFixed(8));
-  if (!Number.isFinite(amount) || amount < 50) {
-    throw new Error("الحد الأدنى لبدء العقد هو 50 USDT");
-  }
-
-  const now = new Date();
-  // Every contract's *next* payout lands on the shared global anchor —
-  // this is what keeps every user's countdown identical.
-  const nextPayoutAt = nextGlobalPayoutAnchor(now);
-  const endsAt = new Date(now.getTime() + TRADE_DURATION_DAYS * 24 * 60 * 60 * 1000);
-  const immediateProfit = Number((amount * TRADE_DAILY_RATE).toFixed(8));
-
-  return db.transaction(async (tx) => {
-    // One active contract per plan amount per user. This is also enforced by
-    // the database unique partial index to protect against concurrent taps.
-    const existing = (await tx.select({ id: tradeContracts.id }).from(tradeContracts).where(and(
-      eq(tradeContracts.userId, params.userId),
-      eq(tradeContracts.currency, "USDT"),
-      eq(tradeContracts.principal, amount.toFixed(8)),
-      eq(tradeContracts.status, "active"),
-    )).limit(1))[0];
-    if (existing) {
-      throw new Error("هذا العقد مفعل بالفعل ولا يمكنك شراء نفس العقد مرة أخرى");
-    }
-
-    const balance = (await tx.select().from(walletBalances).where(and(
-      eq(walletBalances.userId, params.userId),
-      eq(walletBalances.currency, "USDT"),
-    )).limit(1))[0];
-
-    const current = Number(balance?.amount ?? 0);
-    if (!balance || current < amount) {
-      throw new Error("رصيد USDT غير كافٍ لبدء هذا العقد");
-    }
-
-    const debited = await tx.update(walletBalances).set({
-      amount: sql`${walletBalances.amount} - ${amount.toFixed(8)}`,
-      updatedAt: now,
-    }).where(and(
-      eq(walletBalances.id, balance.id),
-      sql`${walletBalances.amount} >= ${amount.toFixed(8)}`,
-    )).returning({ id: walletBalances.id });
-
-    if (!debited.length) throw new Error("تعذر حجز رصيد USDT، حاول مرة أخرى");
-
-    const contract = (await tx.insert(tradeContracts).values({
-      userId: params.userId,
-      currency: "USDT",
-      principal: amount.toFixed(8),
-      dailyRate: TRADE_DAILY_RATE_DB,
-      durationDays: TRADE_DURATION_DAYS,
-      // The immediate activation profit is counted as payout #1 right
-      // away — the user doesn't wait a full cycle to see their first
-      // return.
-      totalProfitPaid: immediateProfit.toFixed(8),
-      payoutCount: 1,
-      startedAt: now,
-      nextPayoutAt,
-      endsAt,
-      status: "active",
-      createdAt: now,
-      updatedAt: now,
-    }).returning())[0];
-
-    if (!contract) throw new Error("تعذر إنشاء عقد التداول");
-
-    await tx.insert(transactions).values({
-      transactionId: `TRADE-START-${contract.id}-${Date.now()}`,
-      userId: params.userId,
-      type: "trade",
-      amount: amount.toFixed(8),
-      currency: "USDT",
-      status: "completed",
-    });
-
-    // Credit the immediate activation profit to the wallet right now,
-    // and record it the same way a scheduled payout is recorded so it
-    // shows up consistently in history.
-    const walletAfterDebit = (await tx.select().from(walletBalances).where(and(
-      eq(walletBalances.userId, params.userId),
-      eq(walletBalances.currency, "USDT"),
-    )).limit(1))[0];
-
-    if (walletAfterDebit) {
-      await tx.update(walletBalances).set({
-        amount: sql`${walletBalances.amount} + ${immediateProfit.toFixed(8)}`,
-        updatedAt: now,
-      }).where(eq(walletBalances.id, walletAfterDebit.id));
-    } else {
-      await tx.insert(walletBalances).values({
-        userId: params.userId,
-        currency: "USDT",
-        amount: immediateProfit.toFixed(8),
-        updatedAt: now,
-      });
-    }
-
-    await tx.insert(tradePayouts).values({
-      contractId: contract.id,
-      userId: params.userId,
-      payoutNumber: 1,
-      amount: immediateProfit.toFixed(8),
-      currency: "USDT",
-      paidAt: now,
-    });
-
-    await tx.insert(transactions).values({
-      transactionId: `TRADE-PAYOUT-${contract.id}-1`,
-      userId: params.userId,
-      type: "trade",
-      amount: immediateProfit.toFixed(8),
-      currency: "USDT",
-      status: "completed",
-    });
-
-    return contract;
-  });
-}
-
-/** Process due daily payouts. The conditional UPDATE acts as the atomic claim,
- * so two cron invocations cannot pay the same contract/day concurrently. */
-export async function processDueTradePayouts(now = new Date(), scope?: { userId: number }) {
-  // الصرف يدوي: لا يتم صرف أي ربح إلا عندما يضغط المستخدم زر "أكمل المهام"
-  // (استدعاء مع scope). الاستدعاءات التلقائية (cron / فتح الصفحة) لا تصرف شيئاً.
-  if (!scope) return { paid: 0 };
-  const db = await getDb();
-  if (!db) throw new Error("Database not available");
-
-  const nowIso = now.toISOString();
-  let paid = 0;
-
-  // Keep existing active contracts aligned with the advertised 3.5% daily rate.
-  // This changes future payouts only; it does not create retroactive credits.
-  await db.update(tradeContracts)
-    .set({ dailyRate: TRADE_DAILY_RATE_DB })
-    .where(and(
-      eq(tradeContracts.status, "active"),
-      sql`${tradeContracts.dailyRate} <> ${TRADE_DAILY_RATE_DB}`,
-    ));
-
-  // عدة دورات لصرف الأيام المتأخرة (حتى 30 يوماً كحد أقصى لكل تشغيل)
-  // دورة واحدة فقط: ربح يوم واحد لكل عقد مستحق ثم يُجدَّد العدّاد
-  for (let round = 0; round < 1; round++) {
-    const due = await db.select().from(tradeContracts).where(and(
-      eq(tradeContracts.userId, scope.userId),
-      eq(tradeContracts.status, "active"),
-      sql`${tradeContracts.nextPayoutAt} <= ${nowIso}`,
-    )).limit(200);
-
-    if (!due.length) break;
-
-    let paidThisRound = 0;
-    for (const candidate of due) {
-      try {
-        await db.transaction(async (tx) => {
-          const payoutAmount = Number(candidate.principal) * Number(candidate.dailyRate);
-          if (!Number.isFinite(payoutAmount) || payoutAmount <= 0) return;
-
-          // تقدّم يوم واحد من موعد الاستحقاق
-          // تجديد الوقت: الموعد التالي = أقرب منتصف ليل UTC قادم (نفس العدّاد لكل المستخدمين)
-          const next = nextGlobalPayoutAnchor(now);
-
-          const nextCount = candidate.payoutCount + 1;
-          const endsAt = new Date(candidate.endsAt);
-          const isFinal = next.getTime() >= endsAt.getTime();
-
-          const claimed = await tx.update(tradeContracts).set({
-            payoutCount: nextCount,
-            totalProfitPaid: sql`${tradeContracts.totalProfitPaid} + ${payoutAmount.toFixed(8)}`,
-            nextPayoutAt: next,
-            status: isFinal ? "completed" : "active",
-            updatedAt: now,
-          }).where(and(
-            eq(tradeContracts.id, candidate.id),
-            eq(tradeContracts.status, "active"),
-            sql`${tradeContracts.nextPayoutAt} <= ${nowIso}`,
-          )).returning({ id: tradeContracts.id });
-
-          if (!claimed.length) return;
-
-          const wallet = (await tx.select().from(walletBalances).where(and(
-            eq(walletBalances.userId, candidate.userId),
-            eq(walletBalances.currency, "USDT"),
-          )).limit(1))[0];
-
-          const principalReturn = isFinal ? Number(candidate.principal) : 0;
-          const walletCredit = payoutAmount + principalReturn;
-
-          if (wallet) {
-            await tx.update(walletBalances).set({
-              amount: sql`${walletBalances.amount} + ${walletCredit.toFixed(8)}`,
-              updatedAt: now,
-            }).where(eq(walletBalances.id, wallet.id));
-          } else {
-            await tx.insert(walletBalances).values({
-              userId: candidate.userId,
-              currency: "USDT",
-              amount: walletCredit.toFixed(8),
-              updatedAt: now,
-            });
-          }
-
-          await tx.insert(tradePayouts).values({
-            contractId: candidate.id,
-            userId: candidate.userId,
-            payoutNumber: nextCount,
-            amount: payoutAmount.toFixed(8),
-            currency: "USDT",
-            paidAt: now,
-          });
-
-          await tx.insert(transactions).values({
-            transactionId: `TRADE-PAYOUT-${candidate.id}-${nextCount}`,
-            userId: candidate.userId,
-            type: "trade",
-            amount: payoutAmount.toFixed(8),
-            currency: "USDT",
-            status: "completed",
-          });
-
-          if (isFinal) {
-            await tx.insert(transactions).values({
-              transactionId: `TRADE-PRINCIPAL-${candidate.id}`,
-              userId: candidate.userId,
-              type: "trade",
-              amount: Number(candidate.principal).toFixed(8),
-              currency: "USDT",
-              status: "completed",
-            });
-          }
-
-          paidThisRound += 1;
-        });
-      } catch (error) {
-        console.error(`[Trade] payout failed for contract ${candidate.id}:`, error);
-      }
-    }
-
-    paid += paidThisRound;
-    if (paidThisRound === 0) break;
-  }
-
-  return { paid };
-}
-
-/* =========================
-   NOTIFICATIONS
-========================= */
-
-export async function sendNotification(params: {
-  userId: number | null;
-  title: string;
-  message: string;
-  sentBy: number;
-}) {
-  const db = await getDb();
-
-  if (!db) {
-    throw new Error("Database not available");
-  }
-
-  const result = await db
-    .insert(notifications)
-    .values({
-      userId: params.userId,
-      title: params.title,
-      message: params.message,
-      sentBy: params.sentBy,
-    })
-    .returning({ id: notifications.id });
-
-  await db.insert(auditLogs).values({
-    adminId: params.sentBy,
-    action: params.userId ? "send_notification" : "broadcast_notification",
-    entity: "notification",
-    entityId: result[0]?.id ?? 0,
-    metadata: JSON.stringify({
-      userId: params.userId,
-      title: params.title,
-    }),
-  });
-
-  return result[0]?.id ?? 0;
-}
-
-export async function listNotificationsForUser(userId: number) {
-  const db = await getDb();
-
-  if (!db) {
-    return [];
-  }
-
-  // New users must not see broadcast notifications that were sent before they registered.
-  const userRow = (
-    await db
-      .select({ createdAt: users.createdAt })
-      .from(users)
-      .where(eq(users.id, userId))
-      .limit(1)
-  )[0];
-
-  const userCreatedAt = userRow?.createdAt ?? new Date(0);
-
-  const rows = await db
-    .select()
-    .from(notifications)
-    .where(
-      or(
-        eq(notifications.userId, userId),
-        and(
-          sql`${notifications.userId} is null`,
-          gte(notifications.createdAt, userCreatedAt),
-        ),
-      ),
-    )
-    .orderBy(desc(notifications.createdAt))
-    .limit(50);
-
-  if (!rows.length) {
-    return [];
-  }
-
-  const reads = await db
-    .select()
-    .from(notificationReads)
-    .where(
-      and(
-        eq(notificationReads.userId, userId),
-        inArray(
-          notificationReads.notificationId,
-          rows.map((r) => r.id),
-        ),
-      ),
-    );
-
-  const readSet = new Set(reads.map((r) => r.notificationId));
-
-  return rows.map((n) => ({
-    ...n,
-    read: readSet.has(n.id),
-  }));
-}
-
-export async function listAllNotifications() {
-  const db = await getDb();
-
-  if (!db) {
-    return [];
-  }
-
-  return db
-    .select()
-    .from(notifications)
-    .orderBy(desc(notifications.createdAt))
-    .limit(100);
-}
-
-export async function deleteNotification(notificationId: number, adminId: number) {
-  const db = await getDb();
-
-  if (!db) {
-    throw new Error("Database not available");
-  }
-
-  // Remove read receipts first, then the notification itself.
-  await db
-    .delete(notificationReads)
-    .where(eq(notificationReads.notificationId, notificationId));
-
-  const deleted = await db
-    .delete(notifications)
-    .where(eq(notifications.id, notificationId))
-    .returning({ id: notifications.id });
-
-  if (!deleted.length) {
-    throw new Error("Notification not found");
-  }
-
-  await db.insert(auditLogs).values({
-    adminId,
-    action: "delete_notification",
-    entity: "notification",
-    entityId: notificationId,
-    metadata: JSON.stringify({ notificationId }),
-  });
-
-  return { success: true as const };
-}
-
-export async function markNotificationRead(
-  notificationId: number,
-  userId: number,
-) {
-  const db = await getDb();
-
-  if (!db) {
-    return;
-  }
-
-  const existing = (
-    await db
-      .select()
-      .from(notificationReads)
-      .where(
-        and(
-          eq(notificationReads.notificationId, notificationId),
-          eq(notificationReads.userId, userId),
-        ),
-      )
-      .limit(1)
-  )[0];
-
-  if (existing) {
-    return;
-  }
-
-  await db.insert(notificationReads).values({
-    notificationId,
-    userId,
-  });
-}
-
-/* =========================
-   ADMIN STATISTICS
-========================= */
-
-export async function getAdminStats() {
-  const db = await getDb();
-
-  if (!db) {
-    return {
-      users: 0,
-      pendingDeposits: 0,
-      pendingWithdrawals: 0,
-      bannedUsers: 0,
-      totalReferralPayout: 0,
-    };
-  }
-
-  const userRows =
-    await db
-      .select({
-        count: sql<number>`count(*)`,
-      })
-      .from(users);
-
-  const deposits =
-    await db
-      .select({
-        count: sql<number>`count(*)`,
-      })
-      .from(depositRequests)
-      .where(
-        eq(
-          depositRequests.status,
-          "pending",
-        ),
-      );
-
-  const withdrawals =
-    await db
-      .select({
-        count: sql<number>`count(*)`,
-      })
-      .from(withdrawalRequests)
-      .where(
-        eq(
-          withdrawalRequests.status,
-          "pending",
-        ),
-      );
-
-  const bannedRows = await db
-    .select({ count: sql<number>`count(*)` })
-    .from(users)
-    .where(eq(users.isBanned, true));
-
-  const referralPayoutRows = await db
-    .select({
-      total: sql<string>`coalesce(sum(${referralRewards.commission}), 0)`,
-    })
-    .from(referralRewards);
-
-  return {
-    users: Number(
-      userRows[0]?.count ?? 0,
-    ),
-
-    pendingDeposits: Number(
-      deposits[0]?.count ?? 0,
-    ),
-
-    pendingWithdrawals: Number(
-      withdrawals[0]?.count ?? 0,
-    ),
-
-    bannedUsers: Number(bannedRows[0]?.count ?? 0),
-
-    totalReferralPayout: Number(referralPayoutRows[0]?.total ?? 0),
-  };
-}
-
-/* =========================
-   WALLET
-========================= */
-
-export async function getWalletBalances(
-  userId: number,
-) {
-  const db = await getDb();
-
-  if (!db) {
-    return [];
-  }
-
-  return db
-    .select()
-    .from(walletBalances)
-    .where(
-      eq(
-        walletBalances.userId,
-        userId,
-      ),
-    )
-    .orderBy(
-      desc(
-        walletBalances.updatedAt,
-      ),
-    );
-}
-
-/* =========================
-   DEPOSITS
-========================= */
-
-export async function createDepositRequest(
-  data: {
-    userId: number;
-    currency: string;
-    amount: number;
-    network?: string;
-    paymentMethod?: string;
-  },
-) {
-  const db = await getDb();
-
-  if (!db) {
-    throw new Error(
-      "Database not available",
-    );
-  }
-
-  const result =
-    await db
-      .insert(depositRequests)
-      .values({
-        userId: data.userId,
-        currency: data.currency,
-        amount:
-          data.amount.toFixed(8),
-        network: data.network,
-        paymentMethod:
-          data.paymentMethod,
-      })
-      .returning({
-        id: depositRequests.id,
-      });
-
-  return result[0]?.id ?? 0;
-}
-
-export async function listDepositRequests() {
-  const db = await getDb();
-
-  if (!db) {
-    return [];
-  }
-
-  return db
-    .select({
-      request:
-        depositRequests,
-
-      user: {
-        id: users.id,
-        name: users.name,
-        email: users.email,
-        username:
-          users.username,
-      },
-    })
-    .from(depositRequests)
-    .leftJoin(
-      users,
-      eq(
-        users.id,
-        depositRequests.userId,
-      ),
-    )
-    .orderBy(
-      desc(
-        depositRequests.createdAt,
-      ),
-    );
-}
-
-/* =========================
-   WITHDRAWALS
-========================= */
-
-export async function createWithdrawalRequest(
-  data: {
-    userId: number;
-    currency: string;
-    amount: number;
-    address: string;
-    network?: string;
-  },
-) {
-  const db = await getDb();
-
-  if (!db) {
-    throw new Error(
-      "Database not available",
-    );
-  }
-
-  return db.transaction(
-    async (tx) => {
-      // Hold the funds immediately: atomically debit the balance only if
-      // enough is available. Using a conditional UPDATE (amount >= data.amount)
-      // instead of a separate SELECT-then-UPDATE prevents a race where two
-      // simultaneous withdrawal requests could both pass a balance check
-      // before either debit lands.
-      const debited =
-        await tx
-          .update(
-            walletBalances,
-          )
-          .set({
-            amount: sql`
-              ${walletBalances.amount}
-              - ${data.amount}
-            `,
-            updatedAt:
-              new Date(),
-          })
-          .where(
-            and(
-              eq(
-                walletBalances.userId,
-                data.userId,
-              ),
-              eq(
-                walletBalances.currency,
-                data.currency,
-              ),
-              gte(
-                walletBalances.amount,
-                data.amount,
-              ),
-            ),
-          )
-          .returning({
-            id:
-              walletBalances.id,
-          });
-
-      if (!debited.length) {
-        throw new Error(
-          "Insufficient balance",
-        );
-      }
-
-      const result =
-        await tx
-          .insert(
-            withdrawalRequests,
-          )
-          .values({
-            userId: data.userId,
-            currency:
-              data.currency,
-            amount:
-              data.amount.toFixed(
-                8,
-              ),
-            address:
-              data.address,
-            network:
-              data.network,
-          })
-          .returning({
-            id:
-              withdrawalRequests.id,
-          });
-
-      const requestId =
-        result[0]?.id ?? 0;
-
-      // Record the withdrawal in the transactions ledger right away, as
-      // "pending" — this is what makes it show up immediately in the
-      // user's transaction history while it awaits admin review. The
-      // transactionId embeds the request id (no timestamp suffix here) so
-      // approveWithdrawal/rejectWithdrawal can find and update this exact
-      // row later instead of inserting a duplicate one.
-      await tx
-        .insert(transactions)
-        .values({
-          transactionId:
-            `WTH-${requestId}`,
-          userId:
-            data.userId,
-          type:
-            "withdrawal",
-          amount:
-            data.amount.toFixed(
-              8,
-            ),
-          currency:
-            data.currency,
-          status:
-            "pending",
-        });
-
-      return requestId;
-    },
-  );
-}
-
-export async function listWithdrawalRequests() {
-  const db = await getDb();
-
-  if (!db) {
-    return [];
-  }
-
-  return db
-    .select({
-      request:
-        withdrawalRequests,
-
-      user: {
-        id: users.id,
-        name: users.name,
-        email: users.email,
-        username:
-          users.username,
-      },
-    })
-    .from(withdrawalRequests)
-    .leftJoin(
-      users,
-      eq(
-        users.id,
-        withdrawalRequests.userId,
-      ),
-    )
-    .orderBy(
-      desc(
-        withdrawalRequests.createdAt,
-      ),
-    );
-}
-
-/* =========================
-   TRANSACTIONS
-========================= */
-
-export async function listTransactions(
-  userId?: number,
-) {
-  const db = await getDb();
-
-  if (!db) {
-    return [];
-  }
-
-  const query =
-    db
-      .select()
-      .from(transactions);
-
-  if (userId !== undefined) {
-    return query
-      .where(
-        eq(
-          transactions.userId,
-          userId,
-        ),
-      )
-      .orderBy(
-        desc(
-          transactions.createdAt,
-        ),
-      );
-  }
-
-  return query.orderBy(
-    desc(
-      transactions.createdAt,
-    ),
-  );
-}
-
-/* =========================
-   APPROVE DEPOSIT
-========================= */
-
-const REFERRAL_RATES = [0.10, 0.05, 0.025];
-
-let referralIndexReady: Promise<void> | null = null;
-// فهرس فريد: إيداع واحد لا يمنح أكثر من عمولة واحدة لكل مستوى (يُنشأ مرة واحدة؛ فشله لا يوقف النظام)
-function ensureReferralRewardsIndex(db: any): Promise<void> {
-  if (!referralIndexReady) {
-    referralIndexReady = (async () => {
-      try {
-        await db.execute(sql.raw('CREATE UNIQUE INDEX IF NOT EXISTS referral_rewards_deposit_level_unique ON referral_rewards ("depositRequestId", level)'));
-      } catch (e) {
-        console.error("[referral] unique index not created:", e instanceof Error ? e.message : e);
-      }
-    })();
-  }
-  return referralIndexReady;
-}
-
-// Walks up to 3 levels of the referral chain starting from the person who
-// deposited, and credits each ancestor referrer a percentage of the
-// deposit directly into their wallet balance:
-//   level 1 (direct inviter)        -> 10%
-//   level 2 (inviter's inviter)     -> 5%
-//   level 3 (that person's inviter) -> 2.5%
-// Must be called from inside the same db transaction as the deposit
-// approval so the commission and the deposit either both land or neither
-// does. Silently does nothing for levels that don't have an inviter (e.g.
-// a user who signed up without a referral code stops the chain there).
-async function creditReferralChain(
-  tx: any,
-  params: {
-    sourceUserId: number;
-    depositRequestId: number;
-    depositAmount: number;
-    currency: string;
-  },
-) {
-  let childId =
-    params.sourceUserId;
-  const visited = new Set<number>([params.sourceUserId]);
-
-  for (
-    let level = 1;
-    level <= REFERRAL_RATES.length;
-    level++
-  ) {
-    const child =
-      (
-        await tx
-          .select({
-            referredById:
-              users.referredById,
-          })
-          .from(users)
-          .where(
-            eq(
-              users.id,
-              childId,
-            ),
-          )
-          .limit(1)
-      )[0];
-
-    if (!child?.referredById) {
-      break;
-    }
-
-    const referrerId =
-      child.referredById as number;
-
-    // حماية: لا حلقات في السلسلة، ولا عمولة لصاحب الإيداع على إيداعه الشخصي
-    if (visited.has(referrerId)) {
-      break;
-    }
-    visited.add(referrerId);
-
-    const commission =
-      params.depositAmount *
-      REFERRAL_RATES[level - 1];
-
-    // عدم احتساب نفس الإيداع/المستوى مرتين (بالإضافة إلى الفهرس الفريد في قاعدة البيانات)
-    const already =
-      (
-        await tx
-          .select({ id: referralRewards.id })
-          .from(referralRewards)
-          .where(
-            and(
-              eq(referralRewards.depositRequestId, params.depositRequestId),
-              eq(referralRewards.level, level),
-            ),
-          )
-          .limit(1)
-      )[0];
-
-    if (commission > 0 && !already) {
-      const balance =
-        (
-          await tx
-            .select()
-            .from(walletBalances)
-            .where(
-              and(
-                eq(
-                  walletBalances.userId,
-                  referrerId,
-                ),
-                eq(
-                  walletBalances.currency,
-                  params.currency,
-                ),
-              ),
-            )
-            .limit(1)
-        )[0];
-
-      if (balance) {
-        await tx
-          .update(
-            walletBalances,
-          )
-          .set({
-            amount: sql`
-              ${walletBalances.amount}
-              + ${commission.toFixed(8)}
-            `,
-            updatedAt:
-              new Date(),
-          })
-          .where(
-            eq(
-              walletBalances.id,
-              balance.id,
-            ),
-          );
-      } else {
-        await tx
-          .insert(
-            walletBalances,
-          )
-          .values({
-            userId:
-              referrerId,
-            currency:
-              params.currency,
-            amount:
-              commission.toFixed(
-                8,
-              ),
-          });
-      }
-
-      await tx
-        .insert(
-          referralRewards,
-        )
-        .values({
-          referrerId,
-          sourceUserId:
-            params.sourceUserId,
-          depositRequestId:
-            params.depositRequestId,
-          level,
-          depositAmount:
-            params.depositAmount.toFixed(
-              8,
-            ),
-          commission:
-            commission.toFixed(
-              8,
-            ),
-          currency:
-            params.currency,
-        });
-    }
-
-    // Climb one level up the chain for the next iteration.
-    childId = referrerId;
-  }
-}
-
-export async function getReferralStats(
-  userId: number,
-) {
-  const db = await getDb();
-
-  if (!db) {
-    return {
-      referralCode: null,
-      levelCounts: [0, 0, 0],
-      levelEarnings: [0, 0, 0],
-      totalReferred: 0,
-      totalEarned: 0,
-      history: [],
-    };
-  }
-
-  const me =
-    (
-      await db
-        .select({
-          referralCode:
-            users.referralCode,
-        })
-        .from(users)
-        .where(
-          eq(users.id, userId),
-        )
-        .limit(1)
-    )[0];
-
-  const level1 =
-    await db
-      .select({ id: users.id })
-      .from(users)
-      .where(
-        eq(
-          users.referredById,
-          userId,
-        ),
-      );
-
-  const level1Ids =
-    level1.map((u) => u.id);
-
-  const level2 =
-    level1Ids.length
-      ? await db
-          .select({
-            id: users.id,
-          })
-          .from(users)
-          .where(
-            inArray(
-              users.referredById,
-              level1Ids,
-            ),
-          )
-      : [];
-
-  const level2Ids =
-    level2.map((u) => u.id);
-
-  const level3 =
-    level2Ids.length
-      ? await db
-          .select({
-            id: users.id,
-          })
-          .from(users)
-          .where(
-            inArray(
-              users.referredById,
-              level2Ids,
-            ),
-          )
-      : [];
-
-  const earningsByLevel =
-    await db
-      .select({
-        level:
-          referralRewards.level,
-        total: sql<string>`
-          coalesce(
-            sum(${referralRewards.commission}),
-            0
-          )
-        `,
-      })
-      .from(referralRewards)
-      .where(
-        eq(
-          referralRewards.referrerId,
-          userId,
-        ),
-      )
-      .groupBy(
-        referralRewards.level,
-      );
-
-  const levelEarnings: [
-    number,
-    number,
-    number,
-  ] = [0, 0, 0];
-
-  for (const row of earningsByLevel) {
-    if (
-      row.level >= 1 &&
-      row.level <= 3
-    ) {
-      levelEarnings[
-        row.level - 1
-      ] = Number(row.total);
-    }
-  }
-
-  const history =
-    await db
-      .select({
-        id: referralRewards.id,
-        level:
-          referralRewards.level,
-        commission:
-          referralRewards.commission,
-        depositAmount:
-          referralRewards.depositAmount,
-        currency:
-          referralRewards.currency,
-        createdAt:
-          referralRewards.createdAt,
-        sourceUsername:
-          users.username,
-        sourceName:
-          users.name,
-      })
-      .from(referralRewards)
-      .leftJoin(
-        users,
-        eq(
-          referralRewards.sourceUserId,
-          users.id,
-        ),
-      )
-      .where(
-        eq(
-          referralRewards.referrerId,
-          userId,
-        ),
-      )
-      .orderBy(
-        desc(
-          referralRewards.createdAt,
-        ),
-      )
-      .limit(30);
-
-  return {
-    referralCode:
-      me?.referralCode ?? null,
-    levelCounts: [
-      level1Ids.length,
-      level2Ids.length,
-      level3.length,
-    ],
-    levelEarnings,
-    totalReferred:
-      level1Ids.length +
-      level2Ids.length +
-      level3.length,
-    totalEarned:
-      levelEarnings[0] +
-      levelEarnings[1] +
-      levelEarnings[2],
-    history,
-  };
-}
-
-/* =========================
-   REFERRALS AT A SPECIFIC LEVEL (admin drill-down)
-========================= */
-
-// Returns the actual referred accounts at one level (1, 2, or 3) under
-// `userId`, walking the same referredById tree used by getReferralStats,
-// plus how much commission each of those accounts has generated for
-// `userId` specifically at that level.
-export async function getReferralsAtLevel(userId: number, level: 1 | 2 | 3) {
-  const db = await getDb();
-
-  if (!db) {
-    return [];
-  }
-
-  const level1 = await db
-    .select({ id: users.id })
-    .from(users)
-    .where(eq(users.referredById, userId));
-
-  const level1Ids = level1.map((u) => u.id);
-
-  let targetIds = level1Ids;
-
-  if (level >= 2) {
-    const level2 = level1Ids.length
-      ? await db
-          .select({ id: users.id })
-          .from(users)
-          .where(inArray(users.referredById, level1Ids))
-      : [];
-    targetIds = level2.map((u) => u.id);
-  }
-
-  if (level === 3) {
-    const level3 = targetIds.length
-      ? await db
-          .select({ id: users.id })
-          .from(users)
-          .where(inArray(users.referredById, targetIds))
-      : [];
-    targetIds = level3.map((u) => u.id);
-  }
-
-  if (!targetIds.length) {
-    return [];
-  }
-
-  const accounts = await db
-    .select()
-    .from(users)
-    .where(inArray(users.id, targetIds))
-    .orderBy(desc(users.createdAt));
-
-  const earnings = await db
-    .select({
-      sourceUserId: referralRewards.sourceUserId,
-      total: sql<string>`coalesce(sum(${referralRewards.commission}), 0)`,
-    })
-    .from(referralRewards)
-    .where(
-      and(
-        eq(referralRewards.referrerId, userId),
-        eq(referralRewards.level, level),
-        inArray(referralRewards.sourceUserId, targetIds),
-      ),
-    )
-    .groupBy(referralRewards.sourceUserId);
-
-  const earningsMap = new Map<number, number>();
-  for (const row of earnings) {
-    earningsMap.set(row.sourceUserId, Number(row.total));
-  }
-
-  return accounts.map((u) => ({
-    ...u,
-    earningsContributed: earningsMap.get(u.id) ?? 0,
-  }));
-}
-
-export async function approveDeposit(
-  requestId: number,
-  adminId: number,
-) {
-  const db = await getDb();
-
-  if (!db) {
-    throw new Error(
-      "Database not available",
-    );
-  }
-
-  await ensureReferralRewardsIndex(db);
-
-  return withDbRetry(() => db.transaction(
-    async (tx) => {
-      const request =
-        (
-          await tx
-            .select()
-            .from(
-              depositRequests,
-            )
-            .where(
-              and(
-                eq(
-                  depositRequests.id,
-                  requestId,
-                ),
-                eq(
-                  depositRequests.status,
-                  "pending",
-                ),
-              ),
-            )
-            .limit(1)
-        )[0];
-
-      if (!request) {
-        return {
-          changed: false,
-          reason:
-            "already_processed" as const,
-        };
-      }
-
-      if (request.currency !== "USDT") {
-        throw new Error("الإيداع مقبول بعملة USDT فقط");
-      }
-      const coinAmount = usdtToCoins(request.amount);
-
-      const marked =
-        await tx
-          .update(
-            depositRequests,
-          )
-          .set({
-            status: "approved",
-            approvedBy:
-              adminId,
-            approvedAt:
-              new Date(),
-            updatedAt:
-              new Date(),
-          })
-          .where(
-            and(
-              eq(
-                depositRequests.id,
-                requestId,
-              ),
-              eq(
-                depositRequests.status,
-                "pending",
-              ),
-            ),
-          )
-          .returning({
-            id:
-              depositRequests.id,
-          });
-
-      if (!marked.length) {
-        return {
-          changed: false,
-          reason:
-            "already_processed" as const,
-        };
-      }
-
-      const balance =
-        (
-          await tx
-            .select()
-            .from(walletBalances)
-            .where(
-              and(
-                eq(
-                  walletBalances.userId,
-                  request.userId,
-                ),
-                eq(
-                  walletBalances.currency,
-                  FARM_CURRENCY,
-                ),
-              ),
-            )
-            .limit(1)
-        )[0];
-
-      if (balance) {
-        await tx
-          .update(
-            walletBalances,
-          )
-          .set({
-            amount: sql`
-              ${walletBalances.amount}
-              + ${coinAmount}
-            `,
-            updatedAt:
-              new Date(),
-          })
-          .where(
-            eq(
-              walletBalances.id,
-              balance.id,
-            ),
-          );
-      } else {
-        await tx
-          .insert(
-            walletBalances,
-          )
-          .values({
-            userId:
-              request.userId,
-            currency:
-              FARM_CURRENCY,
-            amount:
-              coinAmount,
-          });
-      }
-
-      await tx
-        .insert(transactions)
-        .values({
-          transactionId:
-            `DEP-${request.id}-${Date.now()}`,
-          userId:
-            request.userId,
-          type: "deposit",
-          amount:
-            coinAmount,
-          currency:
-            FARM_CURRENCY,
-          status:
-            "completed",
-          adminId,
-        });
-
-      await tx
-        .insert(auditLogs)
-        .values({
-          adminId,
-          action:
-            "approve_deposit",
-          entity:
-            "deposit_request",
-          entityId:
-            requestId,
-          metadata:
-            JSON.stringify({
-              currency:
-                request.currency,
-              amount:
-                request.amount,
-            }),
-        });
-
-      // عمولات الإحالة (3 مستويات): بعد تأكيد الإيداع فقط، مرة واحدة، من الخادم. فشلها لا يُفشل اعتماد الإيداع.
-      try {
-        await tx.transaction(async (sp: any) => {
-          await creditReferralChain(sp, {
-            sourceUserId: request.userId,
-            depositRequestId: request.id,
-            depositAmount: Number(request.amount),
-            currency: request.currency,
-          });
-        });
-      } catch (e) {
-        console.error("[referral] commission failed for deposit", request.id, e instanceof Error ? e.message : e);
-      }
-
-      return {
-        changed: true,
-      };
-    },
-  ));
-}
-
-/* =========================
-   REJECT DEPOSIT
-========================= */
-
-export async function rejectDeposit(
-  requestId: number,
-  adminId: number,
-) {
-  const db = await getDb();
-
-  if (!db) {
-    throw new Error(
-      "Database not available",
-    );
-  }
-
-  return withDbRetry(() => db.transaction(
-    async (tx) => {
-      const result =
-        await tx
-          .update(
-            depositRequests,
-          )
-          .set({
-            status: "rejected",
-            approvedBy:
-              adminId,
-            approvedAt:
-              new Date(),
-            updatedAt:
-              new Date(),
-          })
-          .where(
-            and(
-              eq(
-                depositRequests.id,
-                requestId,
-              ),
-              eq(
-                depositRequests.status,
-                "pending",
-              ),
-            ),
-          )
-          .returning({
-            id:
-              depositRequests.id,
-          });
-
-      if (!result.length) {
-        return {
-          changed: false,
-          reason:
-            "already_processed" as const,
-        };
-      }
-
-      await tx
-        .insert(auditLogs)
-        .values({
-          adminId,
-          action:
-            "reject_deposit",
-          entity:
-            "deposit_request",
-          entityId:
-            requestId,
-        });
-
-      return {
-        changed: true,
-      };
-    },
-  ));
-}
-
-/* =========================
-   APPROVE WITHDRAWAL
-========================= */
-
-export async function approveWithdrawal(
-  requestId: number,
-  adminId: number,
-) {
-  const db = await getDb();
-
-  if (!db) {
-    throw new Error(
-      "Database not available",
-    );
-  }
-
-  return withDbRetry(() => db.transaction(
-    async (tx) => {
-      const request =
-        (
-          await tx
-            .select()
-            .from(
-              withdrawalRequests,
-            )
-            .where(
-              and(
-                eq(
-                  withdrawalRequests.id,
-                  requestId,
-                ),
-                eq(
-                  withdrawalRequests.status,
-                  "pending",
-                ),
-              ),
-            )
-            .limit(1)
-        )[0];
-
-      if (!request) {
-        return {
-          changed: false,
-          reason:
-            "already_processed" as const,
-        };
-      }
-
-      const claimed =
-        await tx
-          .update(
-            withdrawalRequests,
-          )
-          .set({
-            status: "approved",
-            approvedBy:
-              adminId,
-            approvedAt:
-              new Date(),
-            updatedAt:
-              new Date(),
-          })
-          .where(
-            and(
-              eq(
-                withdrawalRequests.id,
-                requestId,
-              ),
-              eq(
-                withdrawalRequests.status,
-                "pending",
-              ),
-            ),
-          )
-          .returning({
-            id:
-              withdrawalRequests.id,
-          });
-
-      if (!claimed.length) {
-        return {
-          changed: false,
-          reason:
-            "already_processed" as const,
-        };
-      }
-
-      // Balance was already debited when the user submitted the request
-      // (funds are held pending review), so approval does NOT touch
-      // walletBalances again — it only finalizes the request and flips the
-      // pending transaction row (created at request time) to completed.
-
-      await tx
-        .update(transactions)
-        .set({
-          status:
-            "completed",
-          adminId,
-          updatedAt:
-            new Date(),
-        })
-        .where(
-          eq(
-            transactions.transactionId,
-            `WTH-${request.id}`,
-          ),
-        );
-
-      await tx
-        .insert(auditLogs)
-        .values({
-          adminId,
-          action:
-            "approve_withdrawal",
-          entity:
-            "withdrawal_request",
-          entityId:
-            requestId,
-          metadata:
-            JSON.stringify({
-              currency:
-                request.currency,
-              amount:
-                request.amount,
-            }),
-        });
-
-      return {
-        changed: true,
-      };
-    },
-  ));
-}
-
-/* =========================
-   REJECT WITHDRAWAL
-========================= */
-
-export async function rejectWithdrawal(
-  requestId: number,
-  adminId: number,
-) {
-  const db = await getDb();
-
-  if (!db) {
-    throw new Error(
-      "Database not available",
-    );
-  }
-
-  return withDbRetry(() => db.transaction(
-    async (tx) => {
-      // Select-then-claim: only a still-pending request can be claimed, so
-      // two concurrent admin actions on the same request can't both apply
-      // (and can't both refund the same funds twice).
-      const request =
-        (
-          await tx
-            .select()
-            .from(
-              withdrawalRequests,
-            )
-            .where(
-              and(
-                eq(
-                  withdrawalRequests.id,
-                  requestId,
-                ),
-                eq(
-                  withdrawalRequests.status,
-                  "pending",
-                ),
-              ),
-            )
-            .limit(1)
-        )[0];
-
-      if (!request) {
-        return {
-          changed: false,
-          reason:
-            "already_processed" as const,
-        };
-      }
-
-      const claimed =
-        await tx
-          .update(
-            withdrawalRequests,
-          )
-          .set({
-            status: "rejected",
-            approvedBy:
-              adminId,
-            approvedAt:
-              new Date(),
-            updatedAt:
-              new Date(),
-          })
-          .where(
-            and(
-              eq(
-                withdrawalRequests.id,
-                requestId,
-              ),
-              eq(
-                withdrawalRequests.status,
-                "pending",
-              ),
-            ),
-          )
-          .returning({
-            id:
-              withdrawalRequests.id,
-          });
-
-      if (!claimed.length) {
-        return {
-          changed: false,
-          reason:
-            "already_processed" as const,
-        };
-      }
-
-      // Refund the held funds back to the user's balance since the
-      // withdrawal did not go through.
-      await tx
-        .update(
-          walletBalances,
-        )
-        .set({
-          amount: sql`
-            ${walletBalances.amount}
-            + ${request.amount}
-          `,
-          updatedAt:
-            new Date(),
-        })
-        .where(
-          and(
-            eq(
-              walletBalances.userId,
-              request.userId,
-            ),
-            eq(
-              walletBalances.currency,
-              request.currency,
-            ),
-          ),
-        );
-
-      await tx
-        .update(transactions)
-        .set({
-          status: "failed",
-          adminId,
-          updatedAt:
-            new Date(),
-        })
-        .where(
-          eq(
-            transactions.transactionId,
-            `WTH-${request.id}`,
-          ),
-        );
-
-      await tx
-        .insert(auditLogs)
-        .values({
-          adminId,
-          action:
-            "reject_withdrawal",
-          entity:
-            "withdrawal_request",
-          entityId:
-            requestId,
-          metadata:
-            JSON.stringify({
-              currency:
-                request.currency,
-              amount:
-                request.amount,
-              refunded: true,
-            }),
-        });
-
-      return {
-        changed: true,
-      };
-    },
-  ));
-}
-
-
-/* =========================
-   FARM GAME
-========================= */
-
-const FARM_CURRENCY = "COIN"; // عملات المزرعة: داخل اللعبة فقط، غير قابلة للسحب
-export const COINS_PER_USDT = 100n; // سعر ثابت: 1 USDT = 100 عملة مزرعة
-const FARM_CYCLE_MS = 24 * 60 * 60 * 1000;
-/** دورة الإطعام: 10 ساعات */
-const FEED_CYCLE_MS = 10 * 60 * 60 * 1000;
-/** مهلة إضافية قبل المرض بعد انتهاء دورة الإطعام: 30 دقيقة */
-const FEED_GRACE_MS = 30 * 60 * 1000;
-/** دورة نمو المحاصيل: 10 ساعات */
-const CROP_GROW_MS = 10 * 60 * 60 * 1000;
-/** كمية المحصول عند الحصاد */
-const CROP_HARVEST_YIELD = 3;
-/** كمية الطعام المستهلكة لإطعام حيوان واحد */
-const FEED_COST = 1;
-export const CROP_TYPES = ["wheat", "corn", "tomato", "potato", "lettuce"] as const;
-export type CropType = (typeof CROP_TYPES)[number];
-const CROP_NAMES: Record<string, string> = {
-  wheat: "قمح",
-  corn: "ذرة",
-  tomato: "طماطم",
-  potato: "بطاطا",
-  lettuce: "خس",
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Animated, Easing, Image, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { useRouter } from "expo-router";
+import { ScreenContainer } from "@/components/screen-container";
+import { trpc } from "@/lib/trpc";
+import { useAuth } from "@/hooks/use-auth";
+import { WalkingAnimal } from "@/components/walking-animal";
+import { AnimalArt, CoinIcon, ProductArt, WORLD } from "@/components/farm-art";
+import { PenScreen } from "@/components/pen-screen";
+
+type Cat = "chicken" | "sheep" | "goat" | "cow" | "pig" | "bee";
+const CATS = WORLD.cats as unknown as Record<Cat, { name: string; sprite: string; w: number; slots: number[][]; label: number[] }>;
+const CAT_KEYS = Object.keys(CATS) as Cat[];
+const fmt = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 2 });
+const pad2 = (n: number) => String(n).padStart(2, "0");
+/** تنسيق الوقت المتبقي مع الثواني: س:دد:ثث */
+const fmtFeed = (ms: number) => {
+  const t = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(t / 3600);
+  const m = Math.floor((t % 3600) / 60);
+  const s = t % 60;
+  if (h > 0) return `${h}:${pad2(m)}:${pad2(s)}`;
+  return `${pad2(m)}:${pad2(s)}`;
 };
+const WW = WORLD.W, WH = WORLD.H;
+const pts = (a: number[][]) => a.map((p) => p.join(",")).join(" ");
 
-// Multiply PostgreSQL numeric strings without converting money to binary floats.
-function multiplyDecimalsTo8(value: string, rate: string): string {
-  const toScaled = (raw: string, scale: number) => {
-    const [whole, fraction = ""] = raw.split(".");
-    if (!/^\d+$/.test(whole) || !/^\d*$/.test(fraction)) throw new Error("Invalid decimal value");
-    return BigInt(whole) * (10n ** BigInt(scale)) + BigInt((fraction + "0".repeat(scale)).slice(0, scale) || "0");
-  };
-  const product = toScaled(value, 8) * toScaled(rate, 6);
-  const divisor = 10n ** 6n;
-  const rounded = (product + divisor / 2n) / divisor;
-  const whole = rounded / (10n ** 8n);
-  const fraction = String(rounded % (10n ** 8n)).padStart(8, "0");
-  return `${whole}.${fraction}`;
-}
+/* خلفية المشهد: لوحة المزرعة الأفقية (1672×941) بلا واجهة ولا حيوانات */
+const BG = require("../../assets/farm/world_land.jpg");
 
-// جمع قيمتين عشريتين بدقة 8 منازل دون تحويل إلى float
-function addDecimalsTo8(a: string, b: string): string {
-  const toScaled = (raw: string) => {
-    const [whole, fraction = ""] = String(raw).split(".");
-    if (!/^\d+$/.test(whole) || !/^\d*$/.test(fraction)) throw new Error("Invalid decimal value");
-    return BigInt(whole) * (10n ** 8n) + BigInt((fraction + "00000000").slice(0, 8) || "0");
-  };
-  const sum = toScaled(a) + toScaled(b);
-  const whole = sum / (10n ** 8n);
-  const fraction = String(sum % (10n ** 8n)).padStart(8, "0");
-  return `${whole}.${fraction}`;
-}
+/* أزرار الواجهة المقصوصة من التصميم: [x0, y0, x1, y1] بإحداثيات الصورة 1672×941، مع هامش قص 3px */
+const UI = {
+  avatar: { src: require("../../assets/farm/ui/avatar.png"), b: [31, 16, 151, 126], side: "L" },
+  trophy: { src: require("../../assets/farm/ui/trophy.png"), b: [1353, 22, 1433, 99], side: "R" },
+  mail: { src: require("../../assets/farm/ui/mail.png"), b: [1457, 22, 1537, 99], side: "R" },
+  gear: { src: require("../../assets/farm/ui/gear.png"), b: [1561, 22, 1641, 99], side: "R" },
+  tasks: { src: require("../../assets/farm/ui/tasks.png"), b: [30, 158, 140, 236], side: "L" },
+  tasksLabel: { src: require("../../assets/farm/ui/tasks_label.png"), b: [24, 236, 190, 291], side: "L" },
+  giftProg: { src: require("../../assets/farm/ui/gift_prog.png"), b: [30, 318, 140, 398], side: "L" },
+  sideGift: { src: require("../../assets/farm/ui/side_gift.png"), b: [1559, 399, 1654, 488], side: "R" },
+  sideFriends: { src: require("../../assets/farm/ui/side_friends.png"), b: [1559, 502, 1654, 591], side: "R" },
+  sideDeal: { src: require("../../assets/farm/ui/side_deal.png"), b: [1559, 604, 1654, 693], side: "R" },
+  barn: { src: require("../../assets/farm/ui/b_barn.png"), b: [1059, 807, 1191, 924], side: "R" },
+  storage: { src: require("../../assets/farm/ui/b_storage.png"), b: [1214, 807, 1346, 924], side: "R" },
+  wallet: { src: require("../../assets/farm/ui/b_wallet.png"), b: [1369, 807, 1501, 924], side: "R" },
+  basket: { src: require("../../assets/farm/ui/b_basket.png"), b: [1522, 807, 1654, 924], side: "R" },
+  shop: { src: require("../../assets/farm/ui/shop.png"), b: [32, 772, 197, 923], side: "L" },
+} as const;
+type UIKey = keyof typeof UI;
+const IMG = {
+  pill: require("../../assets/farm/ui/pill_slice.png"),
+  coin: require("../../assets/farm/ui/coin.png"), cash: require("../../assets/farm/ui/cash.png"), token: require("../../assets/farm/ui/token.png"),
+  star: require("../../assets/farm/ui/star.png"),
+  plus: require("../../assets/farm/ui/plus.png"), plus2: require("../../assets/farm/ui/plus2.png"), plus3: require("../../assets/farm/ui/plus3.png"),
+};
+const DESIGN_W = 1672, DESIGN_H = 941;
+const INK = "#6B4423";
 
-// Convert a USDT numeric string to farm coins with integer arithmetic (8 decimals).
-export function usdtToCoins(usdt: string): string {
-  const [whole, fraction = ""] = String(usdt).split(".");
-  if (!/^\d+$/.test(whole) || !/^\d*$/.test(fraction)) throw new Error("Invalid decimal value");
-  const scaled = BigInt(whole) * 10n ** 8n + BigInt((fraction + "00000000").slice(0, 8) || "0");
-  const coins = scaled * COINS_PER_USDT;
-  return `${coins / 10n ** 8n}.${String(coins % 10n ** 8n).padStart(8, "0")}`;
-}
-
-
-/* =========================
-   إنشاء جداول المزرعة تلقائياً (بدون migration يدوي)
-========================= */
-let farmSchemaPromise: Promise<void> | null = null;
-const FARM_DDL: string[] = [
-  `ALTER TYPE transaction_type ADD VALUE IF NOT EXISTS 'farm_purchase'`,
-  `ALTER TYPE transaction_type ADD VALUE IF NOT EXISTS 'farm_earning'`,
-  `CREATE TABLE IF NOT EXISTS farm_animal_catalog (id SERIAL PRIMARY KEY, "animalKey" VARCHAR(48) NOT NULL UNIQUE, "animalType" VARCHAR(24) NOT NULL, tier INTEGER NOT NULL, "displayName" VARCHAR(100) NOT NULL, "productType" VARCHAR(48) NOT NULL, "productName" VARCHAR(100) NOT NULL, price NUMERIC(24,8) NOT NULL, "dailyRate" NUMERIC(8,6) NOT NULL DEFAULT 0.035000, active BOOLEAN NOT NULL DEFAULT TRUE, "createdAt" TIMESTAMP NOT NULL DEFAULT NOW(), "updatedAt" TIMESTAMP NOT NULL DEFAULT NOW())`,
-  `CREATE INDEX IF NOT EXISTS farm_catalog_type_idx ON farm_animal_catalog ("animalType", tier)`,
-  `CREATE TABLE IF NOT EXISTS farm_animals (id SERIAL PRIMARY KEY, "userId" INTEGER NOT NULL, "catalogId" INTEGER NOT NULL, "animalKey" VARCHAR(48) NOT NULL, "animalType" VARCHAR(24) NOT NULL, "displayName" VARCHAR(100) NOT NULL, "productType" VARCHAR(48) NOT NULL, "productName" VARCHAR(100) NOT NULL, "purchasePrice" NUMERIC(24,8) NOT NULL, "dailyRate" NUMERIC(8,6) NOT NULL, "purchasedAt" TIMESTAMP NOT NULL DEFAULT NOW(), "nextProductionAt" TIMESTAMP NOT NULL, active BOOLEAN NOT NULL DEFAULT TRUE)`,
-  `CREATE INDEX IF NOT EXISTS farm_animals_user_idx ON farm_animals ("userId")`,
-  `CREATE INDEX IF NOT EXISTS farm_animals_due_idx ON farm_animals (active, "nextProductionAt")`,
-  `CREATE TABLE IF NOT EXISTS farm_productions (id SERIAL PRIMARY KEY, "userId" INTEGER NOT NULL, "animalId" INTEGER NOT NULL, "productType" VARCHAR(48) NOT NULL, "productName" VARCHAR(100) NOT NULL, amount NUMERIC(24,8) NOT NULL, "producedAt" TIMESTAMP NOT NULL DEFAULT NOW(), "collectedAt" TIMESTAMP, "soldAt" TIMESTAMP)`,
-  `CREATE INDEX IF NOT EXISTS farm_productions_user_idx ON farm_productions ("userId")`,
-  `CREATE INDEX IF NOT EXISTS farm_productions_pending_idx ON farm_productions ("animalId", "collectedAt")`,
-  `CREATE UNIQUE INDEX IF NOT EXISTS farm_one_pending_product_per_animal ON farm_productions ("animalId") WHERE "collectedAt" IS NULL`,
-  `ALTER TABLE farm_productions ADD COLUMN IF NOT EXISTS "soldAt" TIMESTAMP`,
-  // البيع يدوي فقط من المخزن — لا يُضبط soldAt تلقائياً عند الجمع أو عند تحميل الحالة
-  // إطعام / مرض الحيوانات
-  `ALTER TABLE farm_animals ADD COLUMN IF NOT EXISTS "lastFedAt" TIMESTAMP`,
-  `ALTER TABLE farm_animals ADD COLUMN IF NOT EXISTS "sickAt" TIMESTAMP`,
-  `UPDATE farm_animals SET "lastFedAt" = "purchasedAt" WHERE "lastFedAt" IS NULL`,
-  // محاصيل: مخزون + حقول زراعة
-  `CREATE TABLE IF NOT EXISTS farm_crop_stock (id SERIAL PRIMARY KEY, "userId" INTEGER NOT NULL, "cropType" VARCHAR(32) NOT NULL, quantity INTEGER NOT NULL DEFAULT 0, UNIQUE ("userId", "cropType"))`,
-  `CREATE INDEX IF NOT EXISTS farm_crop_stock_user_idx ON farm_crop_stock ("userId")`,
-  `CREATE TABLE IF NOT EXISTS farm_crop_fields (id SERIAL PRIMARY KEY, "userId" INTEGER NOT NULL, "cropType" VARCHAR(32) NOT NULL, "plantedAt" TIMESTAMP, "readyAt" TIMESTAMP, UNIQUE ("userId", "cropType"))`,
-  `CREATE INDEX IF NOT EXISTS farm_crop_fields_user_idx ON farm_crop_fields ("userId")`,
-  // علاج بالإحالة: صديق مدعو اشترى أول حيوان → يُعالج مرضى المدعو (مرة واحدة لكل صديق)
-  `CREATE TABLE IF NOT EXISTS farm_cure_grants ("userId" INTEGER NOT NULL, "sourceUserId" INTEGER NOT NULL, "createdAt" TIMESTAMP NOT NULL DEFAULT NOW(), PRIMARY KEY ("userId", "sourceUserId"))`,
-  `INSERT INTO farm_animal_catalog ("animalKey", "animalType", tier, "displayName", "productType", "productName", price, "dailyRate") VALUES
-   ('chicken_1','chicken',1,'الدجاجة الأولى','egg','بيضة',50,0.035),
-   ('chicken_2','chicken',2,'الدجاجة الثانية','egg','بيضة',75,0.035),
-   ('sheep_1','sheep',1,'الغنمة الأولى','sheep_milk','حليب الأغنام',100,0.035),
-   ('sheep_2','sheep',2,'الغنمة الثانية','sheep_milk','حليب الأغنام',150,0.035),
-   ('goat_1','goat',1,'الماعز الأول','goat_milk','حليب الماعز',200,0.035),
-   ('goat_2','goat',2,'الماعز الثاني','goat_milk','حليب الماعز',250,0.035),
-   ('bee_1','bee',1,'خلية النحل الأولى','honey','العسل',300,0.035),
-   ('bee_2','bee',2,'خلية النحل الثانية','honey','العسل',450,0.035),
-   ('cow_1','cow',1,'البقرة الأولى','cow_milk','حليب الأبقار',600,0.035),
-   ('cow_2','cow',2,'البقرة الثانية','cow_milk','حليب الأبقار',1000,0.035),
-   ('pig_1','pig',1,'الخنزير الأول','pig_product','منتج الخنزير',1500,0.035),
-   ('pig_2','pig',2,'الخنزير الثاني','pig_product','منتج الخنزير',2000,0.035)
-   ON CONFLICT ("animalKey") DO NOTHING`,
-];
-
-async function ensureFarmSchema(db: any) {
-  if (!farmSchemaPromise) {
-    farmSchemaPromise = (async () => {
-      await ensureSettingsTable(db);
-      for (const stmt of FARM_DDL) await db.execute(sql.raw(stmt));
-      // تحويل أسعار الكتالوج إلى عملات (×100) مرة واحدة فقط، بشكل ذري
-      await db.transaction(async (tx: any) => {
-        const r: any = await tx.execute(sql`INSERT INTO app_settings (key, value) VALUES ('farm_coin_scale_v1', 'done') ON CONFLICT (key) DO NOTHING RETURNING key`);
-        const rows = Array.isArray(r) ? r : (r?.rows ?? []);
-        if (rows.length > 0) await tx.execute(sql`UPDATE farm_animal_catalog SET price = price * 100, "updatedAt" = NOW()`);
-      });
-    })().catch((e) => { farmSchemaPromise = null; throw e; });
-  }
-  return farmSchemaPromise;
-}
-
-/** يتيح لوحدات أخرى (عجلة الحظ) التأكد من وجود جداول المزرعة قبل الكتابة فيها. */
-export async function ensureFarmTables(db: any) { await ensureFarmSchema(db); }
-
-export async function getFarmCatalog() {
-  const db = await getDb();
-  if (!db) return [];
-  await ensureFarmSchema(db);
-  return db.select().from(farmAnimalCatalog).where(eq(farmAnimalCatalog.active, true)).orderBy(farmAnimalCatalog.price);
-}
-
-/** يضمن وجود صفوف حقول المحاصيل والمخزون للمستخدم */
-async function ensureUserCropRows(tx: any, userId: number) {
-  for (const cropType of CROP_TYPES) {
-    await tx.execute(sql`INSERT INTO farm_crop_fields ("userId", "cropType") VALUES (${userId}, ${cropType}) ON CONFLICT ("userId", "cropType") DO NOTHING`);
-    await tx.execute(sql`INSERT INTO farm_crop_stock ("userId", "cropType", quantity) VALUES (${userId}, ${cropType}, 0) ON CONFLICT ("userId", "cropType") DO NOTHING`);
-  }
-}
-
-export async function getFarmState(userId: number) {
-  const db = await getDb();
-  if (!db) throw new Error("Database not available");
-  await ensureFarmSchema(db);
-  const now = new Date();
-  await db.transaction(async (tx) => {
-    await ensureUserCropRows(tx, userId);
-    const owned = await tx.select().from(farmAnimals).where(and(eq(farmAnimals.userId, userId), eq(farmAnimals.active, true)));
-    for (const animal of owned) {
-      const lastFed = animal.lastFedAt ? new Date(animal.lastFedAt).getTime() : 0;
-      const isSick = !!animal.sickAt;
-      // مرض تلقائي فقط بعد انتهاء دورة الإطعام (10س) + مهلة السماح (30د)
-      if (!isSick && lastFed > 0 && now.getTime() - lastFed >= FEED_CYCLE_MS + FEED_GRACE_MS) {
-        await tx.update(farmAnimals).set({ sickAt: now }).where(eq(farmAnimals.id, animal.id));
-        continue; // مريض → لا إنتاج
-      }
-      if (isSick) continue;
-      // لا إنتاج إن لم يُطعم خلال النافذة الحالية (بعد 10 ساعات يتوقف الإنتاج حتى الإطعام)
-      if (!lastFed || now.getTime() - lastFed >= FEED_CYCLE_MS) continue;
-      if (animal.nextProductionAt.getTime() > now.getTime()) continue;
-      const pending = await tx.select({ id: farmProductions.id }).from(farmProductions).where(and(eq(farmProductions.animalId, animal.id), sql`${farmProductions.collectedAt} IS NULL`)).limit(1);
-      if (pending.length) continue;
-      const amount = multiplyDecimalsTo8(animal.purchasePrice, animal.dailyRate);
-      await tx.insert(farmProductions).values({ userId, animalId: animal.id, productType: animal.productType, productName: animal.productName, amount, producedAt: now }).onConflictDoNothing();
-    }
-  });
-  const [catalog, animals, productions, balances, cropStock, cropFields] = await Promise.all([
-    getFarmCatalog(),
-    db.select().from(farmAnimals).where(and(eq(farmAnimals.userId, userId), eq(farmAnimals.active, true))).orderBy(desc(farmAnimals.purchasedAt)),
-    db.select().from(farmProductions).where(eq(farmProductions.userId, userId)).orderBy(desc(farmProductions.producedAt)),
-    getWalletBalances(userId),
-    db.select().from(farmCropStock).where(eq(farmCropStock.userId, userId)),
-    db.select().from(farmCropFields).where(eq(farmCropFields.userId, userId)),
-  ]);
-  const animalsView = animals.map((a) => {
-    const lastFed = a.lastFedAt ? new Date(a.lastFedAt).getTime() : 0;
-    const sick = !!a.sickAt;
-    const elapsed = lastFed > 0 ? now.getTime() - lastFed : Number.POSITIVE_INFINITY;
-    // يحتاج طعاماً: انتهت دورة الـ10 ساعات وما زال ضمن مهلة الـ30 دقيقة (أو لم يُطعم أصلاً)
-    const needsFeed = !sick && elapsed >= FEED_CYCLE_MS;
-    // ضمن مهلة السماح: بعد 10س وقبل 10س+30د
-    const inGrace = needsFeed && elapsed < FEED_CYCLE_MS + FEED_GRACE_MS;
-    const feedDeadline = lastFed ? new Date(lastFed + FEED_CYCLE_MS).toISOString() : null;
-    const graceDeadline = lastFed ? new Date(lastFed + FEED_CYCLE_MS + FEED_GRACE_MS).toISOString() : null;
-    // الوقت المتبقي حتى موعد الإطعام التالي (موجب أثناء الدورة، صفر أو سالب بعدها)
-    const feedRemainingMs = lastFed ? Math.max(0, lastFed + FEED_CYCLE_MS - now.getTime()) : 0;
-    // الوقت المتبقي من مهلة السماح (موجب فقط أثناء المهلة)
-    const graceRemainingMs = inGrace ? Math.max(0, lastFed + FEED_CYCLE_MS + FEED_GRACE_MS - now.getTime()) : 0;
-    return {
-      ...a,
-      isSick: sick,
-      needsFeed,
-      inGrace,
-      feedDeadline,
-      graceDeadline,
-      feedRemainingMs,
-      graceRemainingMs,
-      canProduce: !sick && lastFed > 0 && elapsed < FEED_CYCLE_MS,
-    };
-  });
-  const fieldsView = cropFields.map((f) => {
-    const ready = f.readyAt && new Date(f.readyAt).getTime() <= now.getTime();
-    const growing = !!f.plantedAt && !!f.readyAt && !ready;
-    return {
-      ...f,
-      cropName: CROP_NAMES[f.cropType] ?? f.cropType,
-      status: ready ? "ready" : growing ? "growing" : "empty",
-      readyAt: f.readyAt ? new Date(f.readyAt).toISOString() : null,
-    };
-  });
-  const stockView = CROP_TYPES.map((t) => {
-    const row = cropStock.find((s) => s.cropType === t);
-    return { cropType: t, cropName: CROP_NAMES[t], quantity: row?.quantity ?? 0 };
-  });
-  return {
-    catalog,
-    animals: animalsView,
-    productions,
-    wallet: balances.find((b) => b.currency === FARM_CURRENCY)?.amount ?? "0",
-    usdt: balances.find((b) => b.currency === "USDT")?.amount ?? "0",
-    crops: { stock: stockView, fields: fieldsView, growMs: CROP_GROW_MS, feedMs: FEED_CYCLE_MS, graceMs: FEED_GRACE_MS, feedCost: FEED_COST, harvestYield: CROP_HARVEST_YIELD },
-    now: now.toISOString(),
-  };
-}
-
-/** علاج حيوانات المدعِي عند شراء الصديق المدعو لأول حيوان */
-async function cureReferrerSickAnimalsOnFirstPurchase(tx: any, buyerId: number, animalId: number) {
+/** قفل الاتجاه الأفقي على الويب (يتطلب ضغطة من المستخدم + ملء الشاشة في أغلب المتصفحات). */
+async function lockLandscape(withFullscreen: boolean) {
+  if (Platform.OS !== "web" || typeof document === "undefined") return;
   try {
-    const u = (await tx.select({ referredById: users.referredById }).from(users).where(eq(users.id, buyerId)).limit(1))[0];
-    const referrerId = u?.referredById;
-    if (!referrerId || referrerId === buyerId) return { cured: 0, reason: "no_referrer" };
-    const prior = await tx.select({ id: farmAnimals.id }).from(farmAnimals).where(and(eq(farmAnimals.userId, buyerId), sql`${farmAnimals.id} <> ${animalId}`)).limit(1);
-    if (prior.length) return { cured: 0, reason: "not_first_animal" };
-    const ins = await tx.insert(farmCureGrants).values({ userId: referrerId, sourceUserId: buyerId }).onConflictDoNothing().returning();
-    if (!ins.length) return { cured: 0, reason: "already_granted" };
-    const now = new Date();
-    const cured = await tx
-      .update(farmAnimals)
-      .set({ sickAt: null, lastFedAt: now })
-      .where(and(eq(farmAnimals.userId, referrerId), eq(farmAnimals.active, true), sql`${farmAnimals.sickAt} IS NOT NULL`))
-      .returning({ id: farmAnimals.id });
-    return { cured: cured.length, reason: "ok" };
-  } catch (e) {
-    console.error("[farm] cure grant failed:", e instanceof Error ? e.message : e);
-    return { cured: 0, reason: "error" };
-  }
+    const el: any = document.documentElement;
+    if (withFullscreen && !document.fullscreenElement && el.requestFullscreen) await el.requestFullscreen();
+    await (screen as any).orientation?.lock?.("landscape");
+  } catch { /* غير مدعوم: تبقى رسالة التدوير */ }
 }
 
-export async function buyFarmAnimal(userId: number, catalogId: number) {
-  const db = await getDb();
-  if (!db) throw new Error("Database not available");
-  await ensureFarmSchema(db);
-  await ensureWheelSchema(db).catch((e) => console.error("[wheel] schema:", e instanceof Error ? e.message : e));
-  return db.transaction(async (tx) => {
-    const item = (await tx.select().from(farmAnimalCatalog).where(and(eq(farmAnimalCatalog.id, catalogId), eq(farmAnimalCatalog.active, true))).limit(1))[0];
-    if (!item) throw new TRPCError({ code: "BAD_REQUEST", message: "هذا الحيوان غير متاح للشراء" });
-    const debited = await tx.update(walletBalances).set({ amount: sql`${walletBalances.amount} - ${item.price}`, updatedAt: new Date() }).where(and(eq(walletBalances.userId, userId), eq(walletBalances.currency, FARM_CURRENCY), gte(walletBalances.amount, item.price))).returning({ id: walletBalances.id });
-    if (!debited.length) throw new TRPCError({ code: "BAD_REQUEST", message: "رصيد عملات المزرعة غير كافٍ لشراء هذا الحيوان" });
-    const now = new Date();
-    const animal = (await tx.insert(farmAnimals).values({
-      userId,
-      catalogId: item.id,
-      animalKey: item.animalKey,
-      animalType: item.animalType,
-      displayName: item.displayName,
-      productType: item.productType,
-      productName: item.productName,
-      purchasePrice: item.price,
-      dailyRate: item.dailyRate,
-      purchasedAt: now,
-      nextProductionAt: new Date(now.getTime() + FARM_CYCLE_MS),
-      lastFedAt: now,
-      sickAt: null,
-    }).returning())[0];
-    await tx.insert(transactions).values({ transactionId: `FBUY-${randomUUID().replace(/-/g, "")}`, userId, type: "farm_purchase", amount: item.price, currency: FARM_CURRENCY, status: "completed" });
-    // عجلة الحظ: أول حيوان يشتريه صديق مدعو = دورة مجانية لصاحب رابط الدعوة
-    await grantReferralSpinOnFirstAnimal(tx, { userId, animalId: animal.id });
-    // علاج حيوانات المدعِي إن كان هذا أول حيوان للصديق المدعو
-    const cure = await cureReferrerSickAnimalsOnFirstPurchase(tx, userId, animal.id);
-    return { success: true, animal, cure };
+/** نحل يطير حول الخلية عند شراء خلية نحل. */
+function FlyingBee({ cx, cy, sc, seed }: { cx: number; cy: number; sc: number; seed: number }) {
+  const a = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    const l = Animated.loop(Animated.timing(a, { toValue: 1, duration: 3200 + seed * 450, easing: Easing.linear, useNativeDriver: true }));
+    l.start(); return () => l.stop();
+  }, [a, seed]);
+  const r = (26 + seed * 7) * sc;
+  const pts = Array.from({ length: 9 }, (_, i) => i / 8);
+  const tx = a.interpolate({ inputRange: pts, outputRange: pts.map((q) => Math.cos(q * Math.PI * 2 + seed) * r) });
+  const ty = a.interpolate({ inputRange: pts, outputRange: pts.map((q) => Math.sin(q * Math.PI * 4 + seed) * r * 0.55) });
+  return <Animated.Text pointerEvents="none" style={{ position: "absolute", left: cx * sc - 8, top: cy * sc - 8, fontSize: Math.max(12, 30 * sc), zIndex: 9500, transform: [{ translateX: tx }, { translateY: ty }] }}>🐝</Animated.Text>;
+}
+
+/* ---------- حركة ---------- */
+function Wander({ seed, children }: { seed: number; children: React.ReactNode }) {
+  const x = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    const l = Animated.loop(Animated.sequence([
+      Animated.timing(x, { toValue: 7 + (seed % 5), duration: 1800 + seed * 170, easing: Easing.inOut(Easing.quad), useNativeDriver: true }),
+      Animated.timing(x, { toValue: -7 - (seed % 4), duration: 2000 + seed * 130, easing: Easing.inOut(Easing.quad), useNativeDriver: true }),
+    ]));
+    l.start(); return () => l.stop();
+  }, [x, seed]);
+  return <Animated.View style={{ transform: [{ translateX: x }] }}>{children}</Animated.View>;
+}
+function Bob({ children }: { children: React.ReactNode }) {
+  const y = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    const l = Animated.loop(Animated.sequence([Animated.timing(y, { toValue: -6, duration: 600, useNativeDriver: true }), Animated.timing(y, { toValue: 0, duration: 600, useNativeDriver: true })]));
+    l.start(); return () => l.stop();
+  }, [y]);
+  return <Animated.View style={{ transform: [{ translateY: y }] }}>{children}</Animated.View>;
+}
+function FloatText({ text, x, y, onDone }: { text: string; x: number; y: number; onDone: () => void }) {
+  const v = useRef(new Animated.Value(0)).current;
+  useEffect(() => { Animated.timing(v, { toValue: 1, duration: 1300, useNativeDriver: true }).start(onDone); }, [v]);
+  return (
+    <Animated.View pointerEvents="none" style={[s.floatWrap, { left: x - 40, top: y - 70, zIndex: 99999, opacity: v.interpolate({ inputRange: [0, 0.7, 1], outputRange: [1, 1, 0] }), transform: [{ translateY: v.interpolate({ inputRange: [0, 1], outputRange: [0, -50] }) }, { scale: v.interpolate({ inputRange: [0, 0.2, 1], outputRange: [0.6, 1.25, 1] }) }] }]}>
+      <Text style={s.float}>{text}</Text><CoinIcon size={22} />
+    </Animated.View>
+  );
+}
+
+/* ---------- عناصر الواجهة (خارج المكوّن الرئيسي كي لا تُعاد إنشاؤها مع كل تحديث) ---------- */
+type G = { u: number; bw: number; bh: number };
+const px = (x: number, side: "L" | "R", u: number, bw: number) => (side === "L" ? x * u : bw - (DESIGN_W - x) * u);
+const py = (y: number, u: number, bh: number) => (y > DESIGN_H / 2 ? bh - (DESIGN_H - y) * u : y * u);
+
+function Btn({ u, bw, bh, k, onPress, badge, children }: G & { k: UIKey; onPress: () => void; badge?: React.ReactNode; children?: React.ReactNode }) {
+  const { src, b, side } = UI[k]; const [x0, y0, x1, y1] = b;
+  return (
+    <Pressable onPress={onPress} style={({ pressed }) => ({ position: "absolute", left: px(x0 + 3, side, u, bw), top: py(y0 + 3, u, bh), width: (x1 - x0 - 6) * u, height: (y1 - y0 - 6) * u, transform: [{ scale: pressed ? 0.94 : 1 }] })}>
+      <Image source={src} resizeMode="stretch" style={{ width: "100%", height: "100%" }} />
+      {children}{badge}
+    </Pressable>
+  );
+}
+function At({ u, bw, bh, src, x, y, w, h, side = "L" }: G & { src: any; x: number; y: number; w: number; h: number; side?: "L" | "R" }) {
+  return <Image source={src} resizeMode="stretch" pointerEvents="none" style={{ position: "absolute", left: px(x, side, u, bw), top: py(y, u, bh), width: w * u, height: h * u }} />;
+}
+function Pill({ u, bw, bh, x0, x1 }: G & { x0: number; x1: number; value?: string }) {
+  return (
+    <View pointerEvents="none" style={{ position: "absolute", left: px(x0, "L", u, bw), top: py(33, u, bh), width: (x1 - x0) * u, height: 43 * u, borderRadius: 22 * u, overflow: "visible", borderWidth: 1.5, borderColor: "#B98A45" }}>
+      <Image source={IMG.pill} resizeMode="stretch" style={{ width: "100%", height: "100%", borderRadius: 22 * u }} />
+    </View>
+  );
+}
+function Num({ u, bw, bh, cx, value, width = 120 }: G & { cx: number; value: string; width?: number }) {
+  const w = Math.max(width * u, 70);
+  return (
+    <Text
+      pointerEvents="none"
+      numberOfLines={1}
+      adjustsFontSizeToFit
+      minimumFontScale={0.45}
+      style={{
+        position: "absolute",
+        left: px(cx - width / 2, "L", u, bw),
+        top: py(33, u, bh),
+        width: w,
+        height: 43 * u,
+        lineHeight: 43 * u,
+        textAlign: "center",
+        fontSize: 24 * u,
+        fontWeight: "900",
+        color: INK,
+        includeFontPadding: false,
+      }}
+    >
+      {value}
+    </Text>
+  );
+}
+function Plus({ u, bw, bh, src, x, onPress }: G & { src: any; x: number; onPress: () => void }) {
+  return (
+    <Pressable onPress={onPress} style={{ position: "absolute", left: px(x, "L", u, bw), top: py(27, u, bh), width: 54 * u, height: 54 * u }}>
+      <Image source={src} resizeMode="stretch" style={{ width: "100%", height: "100%" }} />
+    </Pressable>
+  );
+}
+
+export default function FarmScreen() {
+  const { user } = useAuth();
+  const router = useRouter();
+  const utils = trpc.useUtils();
+  const [box, setBox] = useState({ w: 400, h: 700 });
+  const [openCat, setOpenCat] = useState<Cat | null>(null);
+  const [tasksOpen, setTasksOpen] = useState(false);
+  const [floats, setFloats] = useState<{ id: number; text: string; x: number; y: number }[]>([]);
+  const [now, setNow] = useState(Date.now());
+  const [toast, setToast] = useState<string | null>(null);
+  useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(null), 3500); return () => clearTimeout(t); }, [toast]);
+  const scroller = useRef<ScrollView>(null);
+  const didCenter = useRef(false);
+  // مؤقت حي كل ثانية لعرض عدادات الإطعام بدقة
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
+
+  const state = trpc.farm.state.useQuery(undefined, { enabled: !!user, refetchInterval: 8000, refetchOnWindowFocus: true });
+  const lastPos = useRef({ x: 400, y: 400 });
+  const collect = trpc.farm.collect.useMutation({
+    onSuccess: async (r: any) => {
+      // الجمع يضيف المنتج للمخزن فقط — لا عملات حتى البيع
+      const label = r?.productName ? `+1 ${r.productName}` : "+1 منتج";
+      setFloats((f) => [...f, { id: Date.now(), text: label, x: lastPos.current.x, y: lastPos.current.y }]);
+      await Promise.all([utils.farm.state.invalidate()]);
+    },
+    onError: (e) => setToast(`تعذر الجمع: ${e.message}`),
   });
-}
 
-/** زراعة محصول في حقل فارغ — يصبح جاهزاً بعد 10 ساعات */
-export async function plantCrop(userId: number, cropType: string) {
-  const db = await getDb();
-  if (!db) throw new Error("Database not available");
-  if (!CROP_TYPES.includes(cropType as CropType)) throw new TRPCError({ code: "BAD_REQUEST", message: "نوع المحصول غير معروف" });
-  await ensureFarmSchema(db);
-  return db.transaction(async (tx) => {
-    await ensureUserCropRows(tx, userId);
-    const field = (await tx.select().from(farmCropFields).where(and(eq(farmCropFields.userId, userId), eq(farmCropFields.cropType, cropType))).limit(1))[0];
-    if (!field) throw new TRPCError({ code: "BAD_REQUEST", message: "الحقل غير موجود" });
-    const now = new Date();
-    if (field.plantedAt && field.readyAt && new Date(field.readyAt).getTime() > now.getTime()) {
-      throw new TRPCError({ code: "BAD_REQUEST", message: "المحصول ما زال ينمو" });
-    }
-    if (field.plantedAt && field.readyAt && new Date(field.readyAt).getTime() <= now.getTime()) {
-      throw new TRPCError({ code: "BAD_REQUEST", message: "احصد المحصول أولاً قبل الزراعة من جديد" });
-    }
-    const readyAt = new Date(now.getTime() + CROP_GROW_MS);
-    await tx.update(farmCropFields).set({ plantedAt: now, readyAt }).where(eq(farmCropFields.id, field.id));
-    return { success: true, cropType, cropName: CROP_NAMES[cropType], readyAt: readyAt.toISOString() };
-  });
-}
+  // مقياس العالم: اللوحة تغطي الشاشة بالكامل (cover) وتتمركز؛ الزائد يُقصّ أو يُمرَّر أفقيًا
+  const sc = Math.max(box.h / WH, box.w / WW);
+  const worldW = WW * sc;
+  const worldH = WH * sc;
+  const oy = (box.h - worldH) / 2;
+  const chipScale = Math.min(1, Math.max(0.85, sc * 2));
+  // مقياس الواجهة: التصميم الأصلي 1672×941
+  const portrait = box.w < box.h;
+  const u = Math.min(box.h / DESIGN_H, box.w / (portrait ? 1100 : DESIGN_W));
+  const [dismissed, setDismissed] = useState(false);
+  useEffect(() => {
+    if (Platform.OS !== "web") return;
+    lockLandscape(false);
+    return () => { try { (screen as any).orientation?.unlock?.(); } catch { /* ignore */ } };
+  }, []);
+  const animals: any[] = state.data?.animals ?? [];
+  const productions: any[] = state.data?.productions ?? [];
+  const pending = useMemo(() => productions.filter((p) => !p.collectedAt), [productions]);
+  const pendingByAnimal = useMemo(() => new Map(pending.map((p) => [p.animalId, p])), [pending]);
+  const coins = Number(state.data?.wallet ?? 0);
+  const usdtBal = Number(state.data?.usdt ?? 0);
+  const collected = productions.length - pending.length;
+  const sickCount = animals.filter((a: any) => a.isSick).length;
+  const tasks = [
+    { t: "اشترِ أول حيوان من المتجر", ok: animals.length >= 1 },
+    { t: "امتلك 3 حيوانات", ok: animals.length >= 3 },
+    { t: "اجمع أول منتج", ok: collected >= 1 },
+  ];
+  const done = tasks.filter((t) => t.ok).length;
+  const level = 1 + Math.floor(animals.length / 3);
+  const prog = (animals.length % 3) / 3;
+  const doCollect = (x: number, y: number, id: number) => { lastPos.current = { x: x * sc, y: y * sc }; collect.mutate({ productionId: id }); };
 
-/** حصاد محصول جاهز → يُضاف إلى مخزون الطعام */
-export async function harvestCrop(userId: number, cropType: string) {
-  const db = await getDb();
-  if (!db) throw new Error("Database not available");
-  if (!CROP_TYPES.includes(cropType as CropType)) throw new TRPCError({ code: "BAD_REQUEST", message: "نوع المحصول غير معروف" });
-  await ensureFarmSchema(db);
-  return db.transaction(async (tx) => {
-    await ensureUserCropRows(tx, userId);
-    const field = (await tx.select().from(farmCropFields).where(and(eq(farmCropFields.userId, userId), eq(farmCropFields.cropType, cropType))).limit(1))[0];
-    if (!field?.readyAt || new Date(field.readyAt).getTime() > Date.now()) {
-      throw new TRPCError({ code: "BAD_REQUEST", message: "المحصول غير جاهز للحصاد بعد" });
-    }
-    await tx.update(farmCropFields).set({ plantedAt: null, readyAt: null }).where(eq(farmCropFields.id, field.id));
-    const stock = (await tx.select().from(farmCropStock).where(and(eq(farmCropStock.userId, userId), eq(farmCropStock.cropType, cropType))).limit(1))[0];
-    if (stock) {
-      await tx.update(farmCropStock).set({ quantity: sql`${farmCropStock.quantity} + ${CROP_HARVEST_YIELD}` }).where(eq(farmCropStock.id, stock.id));
-    } else {
-      await tx.insert(farmCropStock).values({ userId, cropType, quantity: CROP_HARVEST_YIELD });
-    }
-    return { success: true, cropType, cropName: CROP_NAMES[cropType], harvested: CROP_HARVEST_YIELD };
-  });
-}
-
-/** إطعام حيوان: يخصم محصولاً من المخزن ويحدّث lastFedAt. لا يعالج المرض. */
-export async function feedFarmAnimal(userId: number, animalId: number, cropType: string) {
-  const db = await getDb();
-  if (!db) throw new Error("Database not available");
-  if (!CROP_TYPES.includes(cropType as CropType)) throw new TRPCError({ code: "BAD_REQUEST", message: "نوع الطعام غير معروف" });
-  await ensureFarmSchema(db);
-  return db.transaction(async (tx) => {
-    const animal = (await tx.select().from(farmAnimals).where(and(eq(farmAnimals.id, animalId), eq(farmAnimals.userId, userId), eq(farmAnimals.active, true))).limit(1))[0];
-    if (!animal) throw new TRPCError({ code: "BAD_REQUEST", message: "الحيوان غير موجود" });
-    if (animal.sickAt) {
-      throw new TRPCError({
-        code: "BAD_REQUEST",
-        message: "الحيوان مريض ولا ينفعه الطعام. ادعُ صديقاً يسجّل ويشتري حيواناً لعلاج مرضاك.",
+  // عناصر العالم مرتبة بالعمق
+  const items = useMemo(() => {
+    const out: React.ReactNode[] = [];
+    CAT_KEYS.forEach((key) => {
+      const c = CATS[key];
+      const list = animals.filter((a) => a.animalType === key);
+      list.slice(0, 4).forEach((a, i) => {
+        const [x, y] = c.slots[i];
+        const prod = pendingByAnimal.get(a.id);
+        const w = c.w * sc, h = w * ((WORLD.aspect as any)[c.sprite] ?? 1);
+        // حالة الإطعام: مؤقت صغير مضغوط مع إزاحة أفقية حسب الترتيب لتفادي التداخل
+        const feedEnd = a.feedDeadline ? new Date(a.feedDeadline).getTime() : 0;
+        const graceEnd = a.graceDeadline ? new Date(a.graceDeadline).getTime() : (feedEnd ? feedEnd + 30 * 60 * 1000 : 0);
+        const feedRem = feedEnd > 0 ? feedEnd - now : 0;
+        const graceRem = graceEnd > 0 ? graceEnd - now : 0;
+        const isSick = !!a.isSick;
+        const needsFeed = !isSick && feedRem <= 0;
+        const inGrace = needsFeed && graceRem > 0;
+        // إزاحة أفقية بسيطة لكل حيوان في نفس الحظيرة حتى لا تتراكب المؤقتات
+        const badgeShiftX = (i - Math.min(list.length - 1, 3) / 2) * 36;
+        const badgeBase = {
+          position: "absolute" as const,
+          left: w / 2 - 28 + badgeShiftX,
+          top: -22,
+          zIndex: 10,
+          borderRadius: 7,
+          paddingHorizontal: 4,
+          paddingVertical: 1,
+          alignItems: "center" as const,
+          minWidth: 56,
+        };
+        let statusBadge: React.ReactNode = null;
+        if (isSick) {
+          statusBadge = (
+            <View style={{ ...badgeBase, backgroundColor: "rgba(255,255,255,0.95)", borderWidth: 1, borderColor: "#E57373" }}>
+              <Text style={{ fontSize: 11, fontWeight: "800", color: "#C62828" }}>🤒</Text>
+            </View>
+          );
+        } else if (inGrace) {
+          statusBadge = (
+            <View style={{ ...badgeBase, backgroundColor: "rgba(255,243,224,0.97)", borderWidth: 1, borderColor: "#FF9800", minWidth: 62 }}>
+              <Text style={{ fontSize: 8, fontWeight: "900", color: "#E65100" }}>🍽{fmtFeed(graceRem)}</Text>
+            </View>
+          );
+        } else if (needsFeed) {
+          statusBadge = (
+            <View style={{ ...badgeBase, backgroundColor: "rgba(255,255,255,0.95)", borderWidth: 1, borderColor: "#EF5350" }}>
+              <Text style={{ fontSize: 10, fontWeight: "800", color: "#C62828" }}>🍽</Text>
+            </View>
+          );
+        } else if (feedRem > 0) {
+          statusBadge = (
+            <View style={{ ...badgeBase, backgroundColor: "rgba(232,245,233,0.95)", borderWidth: 1, borderColor: "#66BB6A", minWidth: 62 }}>
+              <Text style={{ fontSize: 8, fontWeight: "900", color: "#2E7D32" }}>{fmtFeed(feedRem)}</Text>
+            </View>
+          );
+        }
+        const bubble = prod && !isSick ? <View style={{ position: "absolute", left: w / 2 - 15, top: -30 }}><Bob><Pressable onPress={() => doCollect(x, y - h * 0.9 / sc, prod.id)} hitSlop={10} style={s.bubble}><ProductArt type={prod.productType} size={24} /></Pressable></Bob></View> : null;
+        if (key === "bee") {
+          out.push(<FlyingBee key={`a${a.id}`} cx={x} cy={y - 40} sc={sc} seed={i + 1} />);
+          if (prod && !isSick) out.push(<View key={`b${a.id}`} style={{ position: "absolute", left: x * sc - 15, top: (y - 120) * sc, zIndex: 9600 }}><Bob><Pressable onPress={() => doCollect(x, y - 120, prod.id)} hitSlop={10} style={s.bubble}><ProductArt type={prod.productType} size={24} /></Pressable></Bob></View>);
+          if (statusBadge) out.push(<View key={`s${a.id}`} style={{ position: "absolute", left: x * sc - 24 + badgeShiftX, top: (y - 95) * sc, zIndex: 9601 }}>{statusBadge}</View>);
+          return;
+        }
+        out.push(
+          <View key={`a${a.id}`} style={{ position: "absolute", left: x * sc - w / 2, top: y * sc - h, width: w, height: h, zIndex: Math.round(y) }}>
+            <WalkingAnimal type={key} w={w} h={h} sc={sc} home={[x, y]} area={key === "pig" ? WORLD.pen : WORLD.pasture} seed={a.id + i} onPress={() => setOpenCat(key)}>
+              {statusBadge}
+              {bubble}
+            </WalkingAnimal>
+          </View>,
+        );
       });
-    }
-    const stock = (await tx.select().from(farmCropStock).where(and(eq(farmCropStock.userId, userId), eq(farmCropStock.cropType, cropType))).limit(1))[0];
-    if (!stock || stock.quantity < FEED_COST) {
-      throw new TRPCError({ code: "BAD_REQUEST", message: `لا يوجد ${CROP_NAMES[cropType] ?? cropType} كافٍ في المخزن. ازرع واحصد أولاً.` });
-    }
-    await tx.update(farmCropStock).set({ quantity: sql`${farmCropStock.quantity} - ${FEED_COST}` }).where(and(eq(farmCropStock.id, stock.id), gte(farmCropStock.quantity, FEED_COST)));
-    const now = new Date();
-    await tx.update(farmAnimals).set({ lastFedAt: now }).where(eq(farmAnimals.id, animal.id));
-    return {
-      success: true,
-      animalId: animal.id,
-      animalName: animal.displayName,
-      cropType,
-      cropName: CROP_NAMES[cropType],
-      lastFedAt: now.toISOString(),
-      feedDeadline: new Date(now.getTime() + FEED_CYCLE_MS).toISOString(),
-    };
-  });
-}
-
-export async function collectFarmProduction(userId: number, productionId: number) {
-  const db = await getDb();
-  if (!db) throw new Error("Database not available");
-  await ensureFarmSchema(db);
-  return db.transaction(async (tx) => {
-    const production = (await tx.select().from(farmProductions).where(and(eq(farmProductions.id, productionId), eq(farmProductions.userId, userId), sql`${farmProductions.collectedAt} IS NULL`)).limit(1))[0];
-    if (!production) throw new TRPCError({ code: "BAD_REQUEST", message: "هذا المنتج غير موجود أو تم جمعه مسبقاً" });
-    const now = new Date();
-    const claimed = await tx.update(farmProductions).set({ collectedAt: now }).where(and(eq(farmProductions.id, productionId), eq(farmProductions.userId, userId), sql`${farmProductions.collectedAt} IS NULL`)).returning({ id: farmProductions.id });
-    if (!claimed.length) throw new TRPCError({ code: "BAD_REQUEST", message: "تم جمع هذا المنتج مسبقاً" });
-    const animal = (await tx.select().from(farmAnimals).where(and(eq(farmAnimals.id, production.animalId), eq(farmAnimals.userId, userId))).limit(1))[0];
-    if (!animal) throw new TRPCError({ code: "BAD_REQUEST", message: "الحيوان المرتبط بهذا المنتج غير موجود" });
-    await tx.update(farmAnimals).set({ nextProductionAt: new Date(now.getTime() + FARM_CYCLE_MS) }).where(eq(farmAnimals.id, animal.id));
-    // الجمع يضيف المنتج إلى المخزن فقط — لا تُضاف عملات حتى يبيع المستخدم المنتج من المخزن
-    return { success: true, amount: production.amount, productName: production.productName, productType: production.productType, animalName: animal.displayName };
-  });
-}
-
-/** بيع منتجات من المخزن: يخصم الكمية المطلوبة من المنتجات المجمّعة غير المبيعة ويضيف قيمتها إلى رصيد عملات المزرعة */
-export async function sellFarmProducts(userId: number, productType: string, quantity: number) {
-  const db = await getDb();
-  if (!db) throw new Error("Database not available");
-  if (!Number.isInteger(quantity) || quantity < 1) throw new TRPCError({ code: "BAD_REQUEST", message: "الكمية يجب أن تكون عدداً صحيحاً أكبر من صفر" });
-  await ensureFarmSchema(db);
-  return db.transaction(async (tx) => {
-    const stock = await tx
-      .select()
-      .from(farmProductions)
-      .where(and(
-        eq(farmProductions.userId, userId),
-        eq(farmProductions.productType, productType),
-        sql`${farmProductions.collectedAt} IS NOT NULL`,
-        sql`${farmProductions.soldAt} IS NULL`,
-      ))
-      .orderBy(farmProductions.collectedAt)
-      .limit(quantity);
-    if (stock.length < quantity) {
-      throw new TRPCError({ code: "BAD_REQUEST", message: stock.length === 0 ? "لا توجد كمية كافية من هذا المنتج في المخزن" : `المتوفر في المخزن ${stock.length} فقط` });
-    }
-    const now = new Date();
-    const ids = stock.map((p) => p.id);
-    await tx.update(farmProductions).set({ soldAt: now }).where(and(eq(farmProductions.userId, userId), inArray(farmProductions.id, ids)));
-    // جمع المبالغ بدقة عشرية كنصوص numeric
-    let total = "0";
-    for (const p of stock) {
-      total = addDecimalsTo8(total, String(p.amount));
-    }
-    await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for("update");
-    const balance = (await tx.select().from(walletBalances).where(and(eq(walletBalances.userId, userId), eq(walletBalances.currency, FARM_CURRENCY))).limit(1))[0];
-    if (balance) {
-      await tx.update(walletBalances).set({ amount: sql`${walletBalances.amount} + ${total}`, updatedAt: now }).where(eq(walletBalances.id, balance.id));
-    } else {
-      await tx.insert(walletBalances).values({ userId, currency: FARM_CURRENCY, amount: total });
-    }
-    await tx.insert(transactions).values({
-      transactionId: `FSALE-${randomUUID().replace(/-/g, "")}`,
-      userId,
-      type: "farm_earning",
-      amount: total,
-      currency: FARM_CURRENCY,
-      status: "completed",
+      const [lx, ly] = c.label;
+      out.push(
+        <View key={`l${key}`} pointerEvents="box-none" style={{ position: "absolute", left: lx * sc - 70, top: ly * sc, width: 140, alignItems: "center", zIndex: 9000 }}>
+          <Pressable onPress={() => (list.length === 0 ? router.push("/(tabs)/store") : setOpenCat(key))} hitSlop={6} style={[s.chip, { transform: [{ scale: chipScale }] }]}>
+            <Text style={s.chipText} numberOfLines={1}>{c.name}</Text>
+            {list.length === 0 ? <View style={s.chipPlus}><Text style={s.chipPlusText}>+</Text></View> : list.length > 4 ? <Text style={s.chipMore}>+{list.length - 4}</Text> : null}
+          </Pressable>
+        </View>,
+      );
     });
-    return {
-      success: true,
-      productType,
-      productName: stock[0].productName,
-      quantity: stock.length,
-      amount: total,
-    };
-  });
+    return out;
+  }, [animals, pendingByAnimal, sc, chipScale, now]);
+
+  return (
+    <ScreenContainer className="px-0" edges={["top", "left", "right"]}>
+      <View style={s.field} onLayout={(e) => { const { width, height } = e.nativeEvent.layout; setBox({ w: width, h: height }); }}>
+        <ScrollView ref={scroller} horizontal showsHorizontalScrollIndicator={false} bounces={false}
+          contentContainerStyle={{ width: worldW, height: box.h }}
+          onContentSizeChange={() => { if (!didCenter.current && worldW > box.w) { didCenter.current = true; scroller.current?.scrollTo({ x: (worldW - box.w) / 2, animated: false }); } }}>
+          <View style={{ width: worldW, height: box.h }}>
+            <View style={{ position: "absolute", left: 0, top: oy, width: worldW, height: worldH }}>
+              <Image source={BG} resizeMode="stretch" style={{ position: "absolute", left: 0, top: 0, width: worldW, height: worldH }} />
+              {items}
+              {floats.map((f) => <FloatText key={f.id} text={f.text} x={f.x} y={f.y} onDone={() => setFloats((l) => l.filter((q) => q.id !== f.id))} />)}
+            </View>
+          </View>
+        </ScrollView>
+
+        {toast ? <View style={[s.errBar, { top: undefined, bottom: 100, left: 12, right: 12 }]}><Text style={s.errBarText}>{toast}</Text></View> : null}
+        {state.error ? <View style={s.errBar}><Text style={s.errBarText}>تعذر تحميل المزرعة: {state.error.message}</Text></View> : null}
+
+        {/* ===== الواجهة: مقصوصة من التصميم ومطابقة له ===== */}
+        <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
+          {/* موضع أفقي: L من اليسار، R من اليمين (تبقى الأزرار ملاصقة للحواف على الشاشات العريضة) */}
+          {(() => {
+            const X = (x: number, side: "L" | "R" = "L") => px(x, side, u, box.w);
+            const Y = (y: number) => py(y, u, box.h);
+            const G = { u, bw: box.w, bh: box.h };
+            const barX0 = 205, barX1 = 410;
+            return (
+              <>
+                {/* الشريط العلوي: عملات ذهبية | USDT في الوسط | حيوانات — أرقام كاملة واضحة */}
+                <Pill {...G} x0={430} x1={655} value="" />
+                <At {...G} src={IMG.coin} x={398} y={11} w={72} h={75} />
+                <Num {...G} cx={545} value={fmt(coins)} width={155} />
+                <Plus {...G} src={IMG.plus} x={630} onPress={() => router.push({ pathname: "/(tabs)/assets", params: { deposit: "1" } } as never)} />
+                {/* رصيد USDT — رقم كامل مع ₮ */}
+                <Pill {...G} x0={680} x1={960} value="" />
+                <Text pointerEvents="none" style={{ position: "absolute", left: X(688), top: Y(26), width: 36 * u, height: 40 * u, lineHeight: 40 * u, textAlign: "center", fontSize: 26 * u, fontWeight: "900", color: "#26A17B", textShadowColor: "#fff", textShadowRadius: 2 }}>₮</Text>
+                <Num {...G} cx={820} value={fmt(usdtBal)} width={175} />
+                <Plus {...G} src={IMG.plus2} x={935} onPress={() => router.push({ pathname: "/(tabs)/assets", params: { deposit: "1" } } as never)} />
+                <Pill {...G} x0={1080} x1={1225} value="" />
+                <At {...G} src={IMG.token} x={1045} y={12} w={72} h={70} />
+                <Num {...G} cx={1160} value={String(animals.length)} width={80} />
+                <Plus {...G} src={IMG.plus3} x={1200} onPress={() => router.push("/(tabs)/store")} />
+                {sickCount > 0 ? (
+                  <View pointerEvents="none" style={{ position: "absolute", left: X(720), top: Y(78), width: 200 * u, alignItems: "center" }}>
+                    <Text style={{ fontSize: 16 * u, fontWeight: "900", color: "#C62828", backgroundColor: "rgba(255,255,255,0.85)", paddingHorizontal: 8 * u, borderRadius: 8 * u }}>🤒 مرضى: {sickCount} — ادعُ صديقاً للعلاج</Text>
+                  </View>
+                ) : null}
+
+                {/* المستوى */}
+                <View pointerEvents="none" style={{ position: "absolute", left: X(barX0), top: Y(32), width: (barX1 - barX0) * u, height: 46 * u, borderRadius: 23 * u, backgroundColor: "#C7C3B8", borderWidth: 2.5 * u, borderColor: "#EEF0E8", overflow: "hidden", justifyContent: "center" }}>
+                  <View style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: `${Math.max(14, prog * 100)}%`, backgroundColor: "#34C4F9" }} />
+                  <Text style={{ textAlign: "center", fontSize: 26 * u, fontWeight: "900", color: "#fff", textShadowColor: "rgba(60,70,80,0.9)", textShadowRadius: 3, textShadowOffset: { width: 0, height: 1 }, paddingLeft: 30 * u }}>{animals.length % 3} / 3</Text>
+                </View>
+                <At {...G} src={IMG.star} x={152} y={8} w={86} h={85} />
+                <Text pointerEvents="none" style={{ position: "absolute", left: X(152), top: Y(8), width: 86 * u, height: 85 * u, lineHeight: 85 * u, textAlign: "center", fontSize: 38 * u, fontWeight: "900", color: "#fff", textShadowColor: "#1D5FA8", textShadowRadius: 3, textShadowOffset: { width: 0, height: 1.5 } }}>{level}</Text>
+
+                <Btn {...G} k="avatar" onPress={() => router.push("/(tabs)/profile")} />
+                <Btn {...G} k="trophy" onPress={() => setTasksOpen(true)} />
+                <Btn {...G} k="mail" onPress={() => router.push("/notifications")} />
+                <Btn {...G} k="gear" onPress={() => router.push("/menu")} />
+
+                {/* يسار: المهام */}
+                <Btn {...G} k="tasks" onPress={() => setTasksOpen(true)} badge={done < 3 ? <View style={[s.alert, { top: -4 * u, right: -4 * u, width: 34 * u, height: 34 * u, borderRadius: 17 * u }]}><Text style={[s.alertText, { fontSize: 22 * u }]}>!</Text></View> : undefined} />
+                <Btn {...G} k="tasksLabel" onPress={() => setTasksOpen(true)} />
+                <Btn {...G} k="giftProg" onPress={() => setTasksOpen(true)} />
+                <View pointerEvents="none" style={{ position: "absolute", left: X(27), top: Y(397), width: 113 * u, height: 40 * u, borderRadius: 14 * u, backgroundColor: "#FBEBC4", borderWidth: 2 * u, borderColor: "#D9A859", alignItems: "center", justifyContent: "center" }}>
+                  <Text style={{ fontSize: 28 * u, fontWeight: "900", color: INK }}>{done}/3</Text>
+                </View>
+
+                {/* يمين: أزرار جانبية */}
+                <Btn {...G} k="sideGift" onPress={() => router.push("/referral")} />
+                <Btn {...G} k="sideFriends" onPress={() => router.push("/referral")} />
+                <Btn {...G} k="sideDeal" onPress={() => router.push("/lucky-wheel")} />
+
+                {/* أسفل */}
+                <Btn {...G} k="shop" onPress={() => router.push("/(tabs)/store")} />
+                <Btn {...G} k="barn" onPress={() => setOpenCat("chicken")} />
+                <Btn {...G} k="storage" onPress={() => router.push("/(tabs)/storage")} />
+                <Btn {...G} k="wallet" onPress={() => router.push("/(tabs)/assets")} />
+                <Btn {...G} k="basket" onPress={() => { lastPos.current = { x: box.w / 2, y: box.h / 2 }; pending.forEach((p) => collect.mutate({ productionId: p.id })); }}
+                  badge={pending.length ? <View style={[s.badge, { top: -6 * u, right: -6 * u, minWidth: 34 * u, height: 34 * u, borderRadius: 17 * u }]}><Text style={[s.badgeText, { fontSize: 20 * u }]}>{pending.length}</Text></View> : undefined} />
+              </>
+            );
+          })()}
+        </View>
+
+        {/* ===== رسالة تدوير الجوال ===== */}
+        {portrait && !dismissed ? (
+          <View style={s.rotate}>
+            <Text style={s.rotateIcon}>📱↻</Text>
+            <Text style={s.rotateTitle}>دوّر جوالك للوضع الأفقي</Text>
+            <Text style={s.rotateSub}>المزرعة مصممة للعب بالعرض</Text>
+            {Platform.OS === "web" ? <Pressable onPress={() => lockLandscape(true)} style={s.buyNow}><Text style={s.collectText}>ابدأ اللعب بالعرض (ملء الشاشة)</Text></Pressable> : null}
+            <Pressable onPress={() => setDismissed(true)} hitSlop={10}><Text style={s.rotateSkip}>المتابعة بالوضع العمودي</Text></Pressable>
+          </View>
+        ) : null}
+      </View>
+
+      {/* ===== نافذة الحظيرة (التصميم الجديد: components/pen-screen.tsx) ===== */}
+      <PenScreen
+        visible={!!openCat}
+        cat={openCat}
+        onCat={(c) => setOpenCat(c)}
+        onClose={() => setOpenCat(null)}
+        onStore={() => { setOpenCat(null); router.push("/(tabs)/store"); }}
+        onTopUp={() => { setOpenCat(null); router.push({ pathname: "/(tabs)/assets", params: { deposit: "1" } } as never); }}
+      />
+
+      {/* ===== نافذة المهام ===== */}
+      <Modal visible={tasksOpen} transparent animationType="fade" onRequestClose={() => setTasksOpen(false)}>
+        <View style={s.modalBg}><View style={s.modal}>
+          <View style={s.modalHead}><Text style={s.modalTitle}>المهام ({done}/3)</Text><Pressable onPress={() => setTasksOpen(false)} style={s.close}><Text style={s.closeText}>×</Text></Pressable></View>
+          {tasks.map((t) => (
+            <View key={t.t} style={s.row}><View style={[s.check, t.ok && { backgroundColor: "#46C13A", borderColor: "#2E8F25" }]}><Text style={{ color: "#fff", fontWeight: "900" }}>{t.ok ? "✓" : ""}</Text></View><Text style={[s.rowTitle, { flex: 1 }]}>{t.t}</Text></View>
+          ))}
+        </View></View>
+      </Modal>
+    </ScreenContainer>
+  );
 }
 
-export async function listFarmAdminOverview() {
-  const db = await getDb();
-  if (!db) return { catalog: [], animals: [], productions: [] };
-  await ensureFarmSchema(db);
-  const [catalog, animals, productions] = await Promise.all([
-    db.select().from(farmAnimalCatalog).orderBy(farmAnimalCatalog.price),
-    db.select().from(farmAnimals).orderBy(desc(farmAnimals.purchasedAt)),
-    db.select().from(farmProductions).orderBy(desc(farmProductions.producedAt)),
-  ]);
-  return { catalog, animals, productions };
-}
-
-export async function updateFarmCatalogItem(input: { id: number; price: string; dailyRate: string; active: boolean }) {
-  const db = await getDb();
-  if (!db) throw new Error("Database not available");
-  await ensureFarmSchema(db);
-  if (!/^\d+(\.\d{1,8})?$/.test(input.price) || Number(input.price) <= 0) throw new Error("سعر الحيوان غير صالح");
-  if (!/^0(\.\d{1,6})?$/.test(input.dailyRate) || Number(input.dailyRate) <= 0 || Number(input.dailyRate) > 1) throw new Error("نسبة الإنتاج غير صالحة");
-  const updated = await db.update(farmAnimalCatalog).set({ price: input.price, dailyRate: input.dailyRate, active: input.active, updatedAt: new Date() }).where(eq(farmAnimalCatalog.id, input.id)).returning();
-  if (!updated.length) throw new Error("نوع الحيوان غير موجود");
-  return updated[0];
-}
+const CREAM = "#F8E3B3", EDGE = "#D9A859", BROWN = "#7A4A1E";
+const s = StyleSheet.create({
+  field: { flex: 1, backgroundColor: "#6DB83F", overflow: "hidden" },
+  rotate: { ...StyleSheet.absoluteFillObject, backgroundColor: "rgba(40,28,10,0.92)", alignItems: "center", justifyContent: "center", gap: 12, zIndex: 999999, padding: 24 },
+  rotateIcon: { fontSize: 54, color: "#fff" },
+  rotateTitle: { fontSize: 22, fontWeight: "900", color: "#FFE9B8", textAlign: "center" },
+  rotateSub: { fontSize: 14, color: "#E8D3A4", textAlign: "center" },
+  rotateSkip: { fontSize: 12, color: "#C9B88A", textDecorationLine: "underline", marginTop: 6 },
+  errBar: { position: "absolute", top: 120, left: 100, right: 70, backgroundColor: "#FDE8E4", borderColor: "#E5352B", borderWidth: 1.5, borderRadius: 10, padding: 8, zIndex: 99999 },
+  errBarText: { color: "#8E1F18", fontSize: 11, fontWeight: "800", textAlign: "right" },
+  bubble: { width: 30, height: 30, borderRadius: 15, backgroundColor: "#fff", borderWidth: 2, borderColor: "#F3B63F", alignItems: "center", justifyContent: "center" },
+  chip: { flexDirection: "row", alignItems: "center", gap: 4, backgroundColor: "rgba(122,74,30,0.92)", borderRadius: 10, paddingHorizontal: 7, paddingVertical: 2, borderWidth: 1, borderColor: "#5C3719" },
+  chipText: { color: "#FFF1D0", fontSize: 9, fontWeight: "900" },
+  chipPlus: { width: 14, height: 14, borderRadius: 7, backgroundColor: "#46C13A", alignItems: "center", justifyContent: "center" },
+  chipPlusText: { color: "#fff", fontSize: 11, fontWeight: "900", lineHeight: 13 },
+  chipMore: { color: "#FFD98A", fontSize: 9, fontWeight: "900" },
+  tabs: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
+  tab: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 14, backgroundColor: CREAM, borderWidth: 2, borderColor: EDGE },
+  tabOn: { backgroundColor: "#8A5530", borderColor: "#5C3719" },
+  tabText: { fontSize: 11, fontWeight: "900", color: BROWN },
+  tabTextOn: { color: "#FFF1D0" },
+  buyNow: { alignSelf: "center", backgroundColor: "#46C13A", borderRadius: 12, borderWidth: 2, borderColor: "#2E8F25", paddingHorizontal: 18, paddingVertical: 8 },
+  floatWrap: { position: "absolute", flexDirection: "row", alignItems: "center", gap: 3 },
+  float: { fontSize: 22, fontWeight: "900", color: "#FFF", textShadowColor: "#1E5A12", textShadowRadius: 4, textShadowOffset: { width: 0, height: 1 } },
+  topBar: { position: "absolute", top: 8, left: 8, right: 8, flexDirection: "row", alignItems: "center", gap: 6 },
+  avatar: { width: 52, height: 52, borderRadius: 10, backgroundColor: "#fff", alignItems: "center", justifyContent: "center", borderWidth: 2, borderColor: "#fff" },
+  levelPill: { flexDirection: "row", alignItems: "center", backgroundColor: "rgba(235,245,225,0.92)", borderRadius: 20, height: 36, paddingRight: 8, minWidth: 96 },
+  levelStar: { width: 36, height: 36, alignItems: "center", justifyContent: "center" },
+  levelNum: { position: "absolute", color: "#fff", fontWeight: "900", fontSize: 13, textShadowColor: "#5B2A9A", textShadowRadius: 2, textShadowOffset: { width: 0, height: 1 } },
+  barBg: { flex: 1, height: 16, borderRadius: 8, backgroundColor: "#BFD0C0", overflow: "hidden", justifyContent: "center" },
+  barFill: { position: "absolute", left: 0, top: 0, bottom: 0, backgroundColor: "#4BA3F0" },
+  barText: { textAlign: "center", fontSize: 10, fontWeight: "900", color: "#fff" },
+  pill: { flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: "rgba(235,245,225,0.92)", borderRadius: 20, paddingLeft: 4, paddingRight: 4, height: 36 },
+  pillText: { fontWeight: "900", color: "#5A3416", fontSize: 17, flex: 1, textAlign: "left" },
+  plus: { width: 28, height: 28, borderRadius: 14, backgroundColor: "#46C13A", alignItems: "center", justifyContent: "center", borderWidth: 2, borderColor: "#fff" },
+  plusText: { color: "#fff", fontWeight: "900", fontSize: 19, marginTop: -2 },
+  topRight: { position: "absolute", right: 8, top: 66, gap: 8 },
+  mini: { width: 46, height: 46, borderRadius: 13, backgroundColor: CREAM, borderWidth: 3, borderColor: EDGE, alignItems: "center", justifyContent: "center" },
+  leftCol: { position: "absolute", left: 8, top: 66, gap: 8, alignItems: "flex-start" },
+  taskBtn: { width: 86, borderRadius: 14, backgroundColor: CREAM, borderWidth: 3, borderColor: EDGE, alignItems: "center", paddingVertical: 4 },
+  taskLabel: { fontSize: 11, fontWeight: "900", color: BROWN },
+  taskCount: { fontSize: 11, fontWeight: "900", color: "#B4570F" },
+  alert: { position: "absolute", top: -8, right: -8, width: 22, height: 22, borderRadius: 11, backgroundColor: "#E5352B", alignItems: "center", justifyContent: "center", borderWidth: 2, borderColor: "#fff" },
+  alertText: { color: "#fff", fontWeight: "900", fontSize: 12 },
+  readyChip: { flexDirection: "row", alignItems: "center", gap: 4, backgroundColor: "#fff", borderRadius: 16, paddingHorizontal: 8, paddingVertical: 4, borderWidth: 2, borderColor: "#F3B63F" },
+  readyText: { fontSize: 11, fontWeight: "900", color: BROWN },
+  bottomRow: { position: "absolute", left: 8, right: 8, bottom: 8, flexDirection: "row", justifyContent: "space-between", alignItems: "flex-end" },
+  shopBtn: { width: 74, alignItems: "center" },
+  shopLabel: { marginTop: -4, fontWeight: "900", fontSize: 13, color: "#fff", textShadowColor: "#5C3719", textShadowRadius: 3, textShadowOffset: { width: 0, height: 1 } },
+  bottomGroup: { flexDirection: "row", gap: 5 },
+  lbtn: { width: 62, height: 66, borderRadius: 14, backgroundColor: CREAM, borderWidth: 3, borderColor: EDGE, alignItems: "center", justifyContent: "center", gap: 1 },
+  lbtnText: { fontSize: 10.5, fontWeight: "900", color: BROWN },
+  badge: { position: "absolute", top: -8, right: -6, minWidth: 22, height: 22, borderRadius: 11, backgroundColor: "#E5352B", alignItems: "center", justifyContent: "center", paddingHorizontal: 4, borderWidth: 2, borderColor: "#fff" },
+  badgeText: { color: "#fff", fontSize: 11, fontWeight: "900" },
+  modalBg: { flex: 1, backgroundColor: "rgba(0,0,0,0.45)", justifyContent: "flex-end" },
+  modal: { backgroundColor: "#FFF6E2", borderTopLeftRadius: 22, borderTopRightRadius: 22, padding: 16, gap: 10, maxHeight: "75%" },
+  modalHead: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+  modalTitle: { fontSize: 18, fontWeight: "900", color: "#5A3A12" },
+  close: { width: 32, height: 32, borderRadius: 16, backgroundColor: CREAM, alignItems: "center", justifyContent: "center" },
+  closeText: { fontWeight: "900", color: "#8A5530", fontSize: 20, marginTop: -2 },
+  empty: { textAlign: "center", color: "#7A6A4A", paddingVertical: 18 },
+  row: { flexDirection: "row", alignItems: "center", gap: 10, backgroundColor: "#fff", borderRadius: 14, padding: 10 },
+  rowTitle: { fontWeight: "900", color: "#3F2C10", textAlign: "right" },
+  rowMeta: { fontSize: 11, color: "#7A6A4A", marginTop: 3, textAlign: "right" },
+  collect: { backgroundColor: "#46C13A", borderRadius: 12, paddingHorizontal: 12, paddingVertical: 8, borderWidth: 2, borderColor: "#2E8F25" },
+  collectText: { color: "#fff", fontWeight: "900", fontSize: 12 },
+  check: { width: 26, height: 26, borderRadius: 13, borderWidth: 2, borderColor: "#C9B88A", alignItems: "center", justifyContent: "center" },
+  note: { fontSize: 10, color: "#8A7A58", textAlign: "center", lineHeight: 16 },
+});
