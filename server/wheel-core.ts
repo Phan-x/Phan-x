@@ -20,6 +20,14 @@ export function randomInt(min: number, max?: number): number {
 
 export type WheelPrizeKey = "egg" | "sheep_milk" | "goat_milk" | "cow_milk" | "coins" | "gift_box";
 
+/** أسعار بيع منتجات عجلة الحظ (عملات مزرعة) عند إضافتها للمخزن */
+export const WHEEL_PRODUCT_SELL_PRICE: Readonly<Record<"egg" | "sheep_milk" | "goat_milk" | "cow_milk", number>> = {
+  egg: 50,
+  sheep_milk: 100,
+  goat_milk: 125,
+  cow_milk: 150,
+};
+
 /** نسب الفوز من 1000 (مجموعها 1000 بالضبط): بيض 75%، غنم 6.8%، ماعز 6.2%، بقر 5.7%، عملات 5.7%، هدية 0.6%. */
 export const WHEEL_PRIZES: ReadonlyArray<{ key: WheelPrizeKey; weight: number; name: string; productName?: string }> = [
   { key: "egg", weight: 750, name: "بيضة", productName: "بيضة" },
