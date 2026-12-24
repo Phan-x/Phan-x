@@ -212,6 +212,23 @@ export default function FarmScreen() {
     return () => { try { (screen as any).orientation?.unlock?.(); } catch { /* ignore */ } };
   }, []);
   const animals: any[] = state.data?.animals ?? [];
+  const feeding = useRef(new Set<number>());
+  const feedMut = trpc.farm.feedAnimal.useMutation();
+  // ضغطة على رمز العلف: تُخصم حصة واحدة من أوفر محصول في المخزن وتبدأ دورة جديدة لهذا الحيوان فقط
+  const feed = async (animalId: number) => {
+    if (feeding.current.has(animalId)) return;
+    const stock: any[] = [...((state.data as any)?.crops?.stock ?? [])].sort((p, q) => q.quantity - p.quantity);
+    if (!stock[0] || stock[0].quantity < 1) { setToast("لا يوجد علف في المخزن. ازرع واحصد أولاً."); return; }
+    feeding.current.add(animalId);
+    try {
+      await feedMut.mutateAsync({ animalId, cropType: stock[0].cropType });
+      await Promise.all([utils.farm.state.invalidate(), utils.farm.missions.invalidate()]);
+    } catch (e: any) {
+      setToast(`تعذر الإطعام: ${e.message}`);
+    } finally {
+      feeding.current.delete(animalId);
+    }
+  };
   const productions: any[] = state.data?.productions ?? [];
   const pending = useMemo(() => productions.filter((p) => !p.collectedAt), [productions]);
   const pendingByAnimal = useMemo(() => new Map(pending.map((p) => [p.animalId, p])), [pending]);
@@ -253,8 +270,11 @@ export default function FarmScreen() {
     CAT_KEYS.forEach((key) => {
       const c = CATS[key];
       const list = animals.filter((a) => a.animalType === key);
-      list.slice(0, 4).forEach((a, i) => {
-        const [x, y] = c.slots[i];
+      list.forEach((a, i) => {
+        // كل الحيوانات تظهر: ما زاد عن المواضع الأساسية يُزاح قليلاً
+        const n = c.slots.length, row = Math.floor(i / n);
+        const x = c.slots[i % n][0] + (row ? (row % 2 ? 45 : -40) * Math.ceil(row / 2) : 0);
+        const y = c.slots[i % n][1] + (row ? (row % 2 ? -18 : 20) * Math.ceil(row / 2) : 0);
         const prod = pendingByAnimal.get(a.id);
         const w = c.w * sc, h = w * ((WORLD.aspect as any)[c.sprite] ?? 1);
         // حالة الإطعام: مؤقت صغير مضغوط مع إزاحة أفقية حسب الترتيب لتفادي التداخل
@@ -266,7 +286,7 @@ export default function FarmScreen() {
         const needsFeed = !isSick && feedRem <= 0;
         const inGrace = needsFeed && graceRem > 0;
         // إزاحة أفقية بسيطة لكل حيوان في نفس الحظيرة حتى لا تتراكب المؤقتات
-        const badgeShiftX = (i - Math.min(list.length - 1, 3) / 2) * 36;
+        const badgeShiftX = ((i % 4) - Math.min(list.length - 1, 3) / 2) * 36;
         const badgeBase = {
           position: "absolute" as const,
           left: w / 2 - 28 + badgeShiftX,
@@ -305,7 +325,15 @@ export default function FarmScreen() {
           );
         }
         const bubble = prod && !isSick ? <View style={{ position: "absolute", left: w / 2 - 15, top: -30 }}><Bob><Pressable onPress={() => doCollect(x, y - h * 0.9 / sc, prod.id)} hitSlop={10} style={s.bubble}><ProductArt type={prod.productType} size={24} /></Pressable></Bob></View> : null;
+        const hungry = needsFeed ? (
+          <View style={{ position: "absolute", left: w / 2 - 17 + badgeShiftX, top: prod ? -92 : -62, zIndex: 20 }}><Bob>
+            <Pressable onPress={() => feed(a.id)} hitSlop={8} accessibilityLabel="إطعام الحيوان" style={[s.bubble, { width: 34, height: 34, borderRadius: 17, backgroundColor: "#FFF3C4" }]}><Text style={{ fontSize: 19 }}>🌾</Text></Pressable>
+          </Bob></View>
+        ) : null;
+        const fed = !isSick && feedRem > 0;
+        const fedAt = fed && a.lastFedAt ? new Date(a.lastFedAt).getTime() : 0;
         if (key === "bee") {
+          if (hungry) out.push(<View key={`f${a.id}`} style={{ position: "absolute", left: x * sc - w / 2, top: (y - 40) * sc, width: w, zIndex: 9700 }}>{hungry}</View>);
           out.push(<FlyingBee key={`a${a.id}`} cx={x} cy={y - 40} sc={sc} seed={i + 1} />);
           if (prod && !isSick) out.push(<View key={`b${a.id}`} style={{ position: "absolute", left: x * sc - 15, top: (y - 120) * sc, zIndex: 9600 }}><Bob><Pressable onPress={() => doCollect(x, y - 120, prod.id)} hitSlop={10} style={s.bubble}><ProductArt type={prod.productType} size={24} /></Pressable></Bob></View>);
           if (statusBadge) out.push(<View key={`s${a.id}`} style={{ position: "absolute", left: x * sc - 24 + badgeShiftX, top: (y - 95) * sc, zIndex: 9601 }}>{statusBadge}</View>);
@@ -313,8 +341,9 @@ export default function FarmScreen() {
         }
         out.push(
           <View key={`a${a.id}`} style={{ position: "absolute", left: x * sc - w / 2, top: y * sc - h, width: w, height: h, zIndex: Math.round(y) }}>
-            <WalkingAnimal type={key} w={w} h={h} sc={sc} home={[x, y]} area={key === "pig" ? WORLD.pen : WORLD.pasture} seed={a.id + i} onPress={() => setOpenCat(key)}>
+            <WalkingAnimal type={key} w={w} h={h} sc={sc} home={[x, y]} area={key === "pig" ? WORLD.pen : WORLD.pasture} seed={a.id + i} fed={fed} fedAt={fedAt} food={Math.min(1, feedRem / 36000000)} onPress={() => setOpenCat(key)}>
               {statusBadge}
+              {hungry}
               {bubble}
             </WalkingAnimal>
           </View>,
@@ -325,13 +354,13 @@ export default function FarmScreen() {
         <View key={`l${key}`} pointerEvents="box-none" style={{ position: "absolute", left: lx * sc - 70, top: ly * sc, width: 140, alignItems: "center", zIndex: 9000 }}>
           <Pressable onPress={() => (list.length === 0 ? router.push("/(tabs)/store") : setOpenCat(key))} hitSlop={6} style={[s.chip, { transform: [{ scale: chipScale }] }]}>
             <Text style={s.chipText} numberOfLines={1}>{c.name}</Text>
-            {list.length === 0 ? <View style={s.chipPlus}><Text style={s.chipPlusText}>+</Text></View> : list.length > 4 ? <Text style={s.chipMore}>+{list.length - 4}</Text> : null}
+            {list.length === 0 ? <View style={s.chipPlus}><Text style={s.chipPlusText}>+</Text></View> : null}
           </Pressable>
         </View>,
       );
     });
     return out;
-  }, [animals, pendingByAnimal, sc, chipScale, now]);
+  }, [animals, pendingByAnimal, sc, chipScale, now, state.data]);
 
   return (
     <ScreenContainer className="px-0" edges={["top", "left", "right"]}>
