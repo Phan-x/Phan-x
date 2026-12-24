@@ -13,13 +13,13 @@ const CATS = WORLD.cats as unknown as Record<Cat, { name: string; sprite: string
 const CAT_KEYS = Object.keys(CATS) as Cat[];
 const fmt = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 2 });
 const pad2 = (n: number) => String(n).padStart(2, "0");
-/** تنسيق الوقت المتبقي للإطعام: س:د:ث */
+/** تنسيق مضغوط للوقت المتبقي: س:دد أو دد:ثث */
 const fmtFeed = (ms: number) => {
   const t = Math.max(0, Math.floor(ms / 1000));
   const h = Math.floor(t / 3600);
   const m = Math.floor((t % 3600) / 60);
   const s = t % 60;
-  if (h > 0) return `${h}:${pad2(m)}:${pad2(s)}`;
+  if (h > 0) return `${h}:${pad2(m)}`;
   return `${pad2(m)}:${pad2(s)}`;
 };
 const WW = WORLD.W, WH = WORLD.H;
@@ -129,19 +129,19 @@ function At({ u, bw, bh, src, x, y, w, h, side = "L" }: G & { src: any; x: numbe
 }
 function Pill({ u, bw, bh, x0, x1 }: G & { x0: number; x1: number; value?: string }) {
   return (
-    <View pointerEvents="none" style={{ position: "absolute", left: px(x0, "L", u, bw), top: py(33, u, bh), width: (x1 - x0) * u, height: 43 * u, borderRadius: 22 * u, overflow: "hidden", borderWidth: 1.5, borderColor: "#B98A45" }}>
-      <Image source={IMG.pill} resizeMode="stretch" style={{ width: "100%", height: "100%" }} />
+    <View pointerEvents="none" style={{ position: "absolute", left: px(x0, "L", u, bw), top: py(33, u, bh), width: (x1 - x0) * u, height: 43 * u, borderRadius: 22 * u, overflow: "visible", borderWidth: 1.5, borderColor: "#B98A45" }}>
+      <Image source={IMG.pill} resizeMode="stretch" style={{ width: "100%", height: "100%", borderRadius: 22 * u }} />
     </View>
   );
 }
-function Num({ u, bw, bh, cx, value, width = 100 }: G & { cx: number; value: string; width?: number }) {
-  const w = width * u;
+function Num({ u, bw, bh, cx, value, width = 120 }: G & { cx: number; value: string; width?: number }) {
+  const w = Math.max(width * u, 70);
   return (
     <Text
       pointerEvents="none"
       numberOfLines={1}
       adjustsFontSizeToFit
-      minimumFontScale={0.55}
+      minimumFontScale={0.45}
       style={{
         position: "absolute",
         left: px(cx - width / 2, "L", u, bw),
@@ -150,9 +150,10 @@ function Num({ u, bw, bh, cx, value, width = 100 }: G & { cx: number; value: str
         height: 43 * u,
         lineHeight: 43 * u,
         textAlign: "center",
-        fontSize: 28 * u,
+        fontSize: 24 * u,
         fontWeight: "900",
         color: INK,
+        includeFontPadding: false,
       }}
     >
       {value}
@@ -238,7 +239,7 @@ export default function FarmScreen() {
         const [x, y] = c.slots[i];
         const prod = pendingByAnimal.get(a.id);
         const w = c.w * sc, h = w * ((WORLD.aspect as any)[c.sprite] ?? 1);
-        // حالة الإطعام: مؤقت حتى موعد الإطعام، أو مهلة 30د، أو مريض
+        // حالة الإطعام: مؤقت صغير مضغوط مع إزاحة أفقية حسب الترتيب لتفادي التداخل
         const feedEnd = a.feedDeadline ? new Date(a.feedDeadline).getTime() : 0;
         const graceEnd = a.graceDeadline ? new Date(a.graceDeadline).getTime() : (feedEnd ? feedEnd + 30 * 60 * 1000 : 0);
         const feedRem = feedEnd > 0 ? feedEnd - now : 0;
@@ -246,34 +247,42 @@ export default function FarmScreen() {
         const isSick = !!a.isSick;
         const needsFeed = !isSick && feedRem <= 0;
         const inGrace = needsFeed && graceRem > 0;
+        // إزاحة أفقية بسيطة لكل حيوان في نفس الحظيرة حتى لا تتراكب المؤقتات
+        const badgeShiftX = (i - Math.min(list.length - 1, 3) / 2) * 28;
+        const badgeBase = {
+          position: "absolute" as const,
+          left: w / 2 - 24 + badgeShiftX,
+          top: -22,
+          zIndex: 10,
+          borderRadius: 7,
+          paddingHorizontal: 4,
+          paddingVertical: 1,
+          alignItems: "center" as const,
+          minWidth: 48,
+        };
         let statusBadge: React.ReactNode = null;
         if (isSick) {
           statusBadge = (
-            <View style={{ position: "absolute", left: w / 2 - 22, top: -36, zIndex: 10, backgroundColor: "rgba(255,255,255,0.95)", borderRadius: 10, paddingHorizontal: 6, paddingVertical: 2, alignItems: "center", borderWidth: 1, borderColor: "#E57373" }}>
-              <Text style={{ fontSize: 16 }}>🤒</Text>
-              <Text style={{ fontSize: 9, fontWeight: "800", color: "#C62828" }}>مريض</Text>
+            <View style={{ ...badgeBase, backgroundColor: "rgba(255,255,255,0.95)", borderWidth: 1, borderColor: "#E57373" }}>
+              <Text style={{ fontSize: 11, fontWeight: "800", color: "#C62828" }}>🤒</Text>
             </View>
           );
         } else if (inGrace) {
           statusBadge = (
-            <View style={{ position: "absolute", left: w / 2 - 36, top: -40, zIndex: 10, backgroundColor: "rgba(255,243,224,0.97)", borderRadius: 10, paddingHorizontal: 6, paddingVertical: 2, alignItems: "center", borderWidth: 1, borderColor: "#FF9800", minWidth: 72 }}>
-              <Text style={{ fontSize: 14 }}>🍽️</Text>
-              <Text style={{ fontSize: 10, fontWeight: "900", color: "#E65100" }}>{fmtFeed(graceRem)}</Text>
-              <Text style={{ fontSize: 8, fontWeight: "700", color: "#BF360C" }}>أطعم الآن!</Text>
+            <View style={{ ...badgeBase, backgroundColor: "rgba(255,243,224,0.97)", borderWidth: 1, borderColor: "#FF9800", minWidth: 52 }}>
+              <Text style={{ fontSize: 9, fontWeight: "900", color: "#E65100" }}>🍽{fmtFeed(graceRem)}</Text>
             </View>
           );
         } else if (needsFeed) {
           statusBadge = (
-            <View style={{ position: "absolute", left: w / 2 - 22, top: -36, zIndex: 10, backgroundColor: "rgba(255,255,255,0.95)", borderRadius: 10, paddingHorizontal: 6, paddingVertical: 2, alignItems: "center", borderWidth: 1, borderColor: "#EF5350" }}>
-              <Text style={{ fontSize: 16 }}>🍽️</Text>
-              <Text style={{ fontSize: 9, fontWeight: "800", color: "#C62828" }}>جائع</Text>
+            <View style={{ ...badgeBase, backgroundColor: "rgba(255,255,255,0.95)", borderWidth: 1, borderColor: "#EF5350" }}>
+              <Text style={{ fontSize: 10, fontWeight: "800", color: "#C62828" }}>🍽</Text>
             </View>
           );
         } else if (feedRem > 0) {
-          // مؤقت الإطعام التالي — يظهر دائماً فوق الحيوان المطعم
           statusBadge = (
-            <View style={{ position: "absolute", left: w / 2 - 34, top: -34, zIndex: 10, backgroundColor: "rgba(232,245,233,0.95)", borderRadius: 10, paddingHorizontal: 6, paddingVertical: 2, alignItems: "center", borderWidth: 1, borderColor: "#66BB6A", minWidth: 68 }}>
-              <Text style={{ fontSize: 10, fontWeight: "900", color: "#2E7D32" }}>⏱ {fmtFeed(feedRem)}</Text>
+            <View style={{ ...badgeBase, backgroundColor: "rgba(232,245,233,0.95)", borderWidth: 1, borderColor: "#66BB6A", minWidth: 52 }}>
+              <Text style={{ fontSize: 9, fontWeight: "900", color: "#2E7D32" }}>{fmtFeed(feedRem)}</Text>
             </View>
           );
         }
@@ -281,7 +290,7 @@ export default function FarmScreen() {
         if (key === "bee") {
           out.push(<FlyingBee key={`a${a.id}`} cx={x} cy={y - 40} sc={sc} seed={i + 1} />);
           if (prod && !isSick) out.push(<View key={`b${a.id}`} style={{ position: "absolute", left: x * sc - 15, top: (y - 120) * sc, zIndex: 9600 }}><Bob><Pressable onPress={() => doCollect(x, y - 120, prod.id)} hitSlop={10} style={s.bubble}><ProductArt type={prod.productType} size={24} /></Pressable></Bob></View>);
-          if (statusBadge) out.push(<View key={`s${a.id}`} style={{ position: "absolute", left: x * sc - 12, top: (y - 100) * sc, zIndex: 9601 }}>{statusBadge}</View>);
+          if (statusBadge) out.push(<View key={`s${a.id}`} style={{ position: "absolute", left: x * sc - 24 + badgeShiftX, top: (y - 95) * sc, zIndex: 9601 }}>{statusBadge}</View>);
           return;
         }
         out.push(
@@ -334,16 +343,20 @@ export default function FarmScreen() {
             const barX0 = 205, barX1 = 410;
             return (
               <>
-                {/* الشريط العلوي: عملات ذهبية | USDT في الوسط (مساحة كافية لرقم كامل) | حيوانات */}
-                <Pill {...G} x0={460} x1={620} value="" /><At {...G} src={IMG.coin} x={419} y={11} w={82} h={85} /><Num {...G} cx={545} value={fmt(coins)} width={110} />
-                <Plus {...G} src={IMG.plus} x={593} onPress={() => router.push({ pathname: "/(tabs)/assets", params: { deposit: "1" } } as never)} />
-                {/* رصيد USDT الحقيقي في منتصف الشريط — رقم كامل واضح مع رمز ₮ */}
+                {/* الشريط العلوي: عملات ذهبية | USDT في الوسط | حيوانات — أرقام كاملة واضحة */}
+                <Pill {...G} x0={430} x1={655} value="" />
+                <At {...G} src={IMG.coin} x={398} y={11} w={72} h={75} />
+                <Num {...G} cx={545} value={fmt(coins)} width={155} />
+                <Plus {...G} src={IMG.plus} x={630} onPress={() => router.push({ pathname: "/(tabs)/assets", params: { deposit: "1" } } as never)} />
+                {/* رصيد USDT — رقم كامل مع ₮ */}
                 <Pill {...G} x0={680} x1={960} value="" />
-                <Text pointerEvents="none" style={{ position: "absolute", left: X(692), top: Y(22), width: 44 * u, height: 48 * u, lineHeight: 48 * u, textAlign: "center", fontSize: 32 * u, fontWeight: "900", color: "#26A17B", textShadowColor: "#fff", textShadowRadius: 2 }}>₮</Text>
-                <Num {...G} cx={820} value={fmt(usdtBal)} width={160} />
-                <Plus {...G} src={IMG.plus2} x={930} onPress={() => router.push({ pathname: "/(tabs)/assets", params: { deposit: "1" } } as never)} />
-                <Pill {...G} x0={1060} x1={1217} value="" /><At {...G} src={IMG.token} x={1020} y={12} w={84} h={82} /><Num {...G} cx={1143} value={String(animals.length)} width={90} />
-                <Plus {...G} src={IMG.plus3} x={1190} onPress={() => router.push("/(tabs)/store")} />
+                <Text pointerEvents="none" style={{ position: "absolute", left: X(688), top: Y(26), width: 36 * u, height: 40 * u, lineHeight: 40 * u, textAlign: "center", fontSize: 26 * u, fontWeight: "900", color: "#26A17B", textShadowColor: "#fff", textShadowRadius: 2 }}>₮</Text>
+                <Num {...G} cx={820} value={fmt(usdtBal)} width={175} />
+                <Plus {...G} src={IMG.plus2} x={935} onPress={() => router.push({ pathname: "/(tabs)/assets", params: { deposit: "1" } } as never)} />
+                <Pill {...G} x0={1080} x1={1225} value="" />
+                <At {...G} src={IMG.token} x={1045} y={12} w={72} h={70} />
+                <Num {...G} cx={1160} value={String(animals.length)} width={80} />
+                <Plus {...G} src={IMG.plus3} x={1200} onPress={() => router.push("/(tabs)/store")} />
                 {sickCount > 0 ? (
                   <View pointerEvents="none" style={{ position: "absolute", left: X(720), top: Y(78), width: 200 * u, alignItems: "center" }}>
                     <Text style={{ fontSize: 16 * u, fontWeight: "900", color: "#C62828", backgroundColor: "rgba(255,255,255,0.85)", paddingHorizontal: 8 * u, borderRadius: 8 * u }}>🤒 مرضى: {sickCount} — ادعُ صديقاً للعلاج</Text>
