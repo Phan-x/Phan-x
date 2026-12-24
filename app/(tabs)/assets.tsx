@@ -531,11 +531,11 @@ export default function WalletScreen() {
     if (depNum < depMin) return void say("تحقق من المبلغ", `الحد الأدنى للإيداع ${depMin} USDT.`);
     const ok = await ask({
       title: "تأكيد طلب الإيداع",
-      rows: [{ k: "المبلغ", v: `${fmt(depNum, 8)} USDT` }, { k: "الشبكة", v: `${net.name} (${net.chain})`, net }, { k: "TXID", v: txid.trim() || "بدون TXID" }],
-      warn: `يجب أن تكون قد أرسلت المبلغ فعلاً إلى العنوان المعروض عبر شبكة ${net.name}. لا يُضاف الرصيد قبل تحقق الإدارة.`,
+      rows: [{ k: "المبلغ", v: `${fmt(depNum, 8)} USDT` }, { k: "الشبكة", v: `${net.name} (${net.chain})`, net }],
+      warn: `يجب أن تكون قد أرسلت المبلغ فعلاً إلى العنوان المعروض عبر شبكة ${net.name}.`,
       confirmLabel: "تأكيد العملية", cancelLabel: "إلغاء العملية",
     });
-    if (ok) dep.mutate({ currency: "USDT", amount: depNum, network: net.code, txid: txid.trim() || undefined });
+    if (ok) dep.mutate({ currency: "USDT", amount: depNum, network: net.code });
   };
   const copy = (text: string) => {
     if (typeof navigator !== "undefined" && navigator.clipboard) { navigator.clipboard.writeText(text); say("تم النسخ", "تم نسخ العنوان."); }
@@ -681,9 +681,7 @@ export default function WalletScreen() {
                   </>
                 ) : null}
                 <Field label="المبلغ المرسَل (USDT)" value={depAmount} onChangeText={setDepAmount} keyboardType="decimal-pad" placeholder="0.00" />
-                <Field label="رقم المعاملة TXID (يسرّع المراجعة)" value={txid} onChangeText={setTxid} autoCapitalize="none" autoCorrect={false} placeholder="الصق رقم المعاملة" />
-                {net?.txidHint ? <Text style={[st.hint, rtl]}>صيغة TXID على {net.name}: {net.txidHint}</Text> : null}
-                <Text style={[st.hint, rtl]}>الحد الأدنى للإيداع {depMin} USDT. بعد الإرسال تُسجَّل العملية «قيد الانتظار»، ويُضاف الرصيد (1 USDT = {rate} عملة) فقط بعد أن تتحقق الإدارة من وصول التحويل على الشبكة الصحيحة. رسوم الشبكة المعروضة تقديرية.</Text>
+                <Text style={[st.hint, rtl]}>الحد الأدنى للإيداع {depMin} USDT. بعد الإرسال تُسجَّل العملية «قيد الانتظار»، ويُضاف الرصيد (1 USDT = {rate} عملة).</Text>
                 {myDeposits.length > 0 ? (
                   <View style={{ gap: 4 }}>
                     <Text style={[st.fieldLabel, rtl]}>طلبات الإيداع</Text>
