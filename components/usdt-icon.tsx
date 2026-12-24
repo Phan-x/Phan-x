@@ -16,7 +16,7 @@ export function UsdtIcon({ size = 20 }: { size?: number }) {
 
   return (
     <View style={[styles.fallback, { width: size, height: size, borderRadius: size / 2 }]}>
-      <Text style={[styles.fallbackText, { fontSize: size * 0.55 }]}>тВо</Text>
+      <Text style={[styles.fallbackText, { fontSize: size * 0.55 }]}>₮</Text>
     </View>
   );
 }
