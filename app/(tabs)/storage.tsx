@@ -189,11 +189,11 @@ export default function FarmStorage() {
             <Text style={s.levelNum}>{level}</Text>
           </View>
         </View>
-        <HudPill icon={IMG.coin} value={short(wallet)} width={pillW} onPlus={() => router.push({ pathname: "/(tabs)/assets", params: { deposit: "1" } } as never)} />
-        <View style={[s.pill, { width: pillW }]}>
+        <HudPill icon={IMG.coin} value={fmt(wallet)} width={pillW} onPlus={() => router.push({ pathname: "/(tabs)/assets", params: { deposit: "1" } } as never)} />
+        <View style={[s.pill, { width: Math.max(pillW, 130) }]}>
           <Image source={IMG.pill} resizeMode="stretch" style={StyleSheet.absoluteFill} />
           <Text style={{ fontSize: 18, fontWeight: "900", color: "#26A17B", marginLeft: 6 }}>₮</Text>
-          <Text style={s.pillText} numberOfLines={1} adjustsFontSizeToFit>{short(usdt)}</Text>
+          <Text style={s.pillText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.55}>{fmt(usdt)}</Text>
           <Pressable onPress={() => router.push({ pathname: "/(tabs)/assets", params: { deposit: "1" } } as never)} hitSlop={6} style={s.pillPlus}><Image source={IMG.plus} resizeMode="stretch" style={{ width: "100%", height: "100%" }} /></Pressable>
         </View>
         <View style={{ flex: 1 }} />
@@ -347,9 +347,26 @@ export default function FarmStorage() {
                 </View>
                 <Text style={[s.logTitle, { fontSize: f(32, 14) }]}>إطعام الحيوانات</Text>
                 <Text style={[s.cardSub, { fontSize: f(22, 11), textAlign: "right" }]}>اختر حيواناً ثم نوع الطعام. المريض لا يُشفى بالطعام — ادعُ صديقاً يشتري حيواناً.</Text>
-                {(animals as any[]).map((a) => (
-                  <View key={a.id} style={[s.logRow, { borderRadius: f(16, 8), flexWrap: "wrap" }]}>
-                    <Text style={[s.logName, { fontSize: f(26, 12) }]}>{a.displayName} {a.isSick ? "🤒" : a.needsFeed ? "🍽️" : "✅"}</Text>
+                {(animals as any[]).map((a) => {
+                  const feedEnd = a.feedDeadline ? new Date(a.feedDeadline).getTime() : 0;
+                  const graceEnd = a.graceDeadline ? new Date(a.graceDeadline).getTime() : 0;
+                  const feedRem = feedEnd > 0 ? feedEnd - Date.now() : 0;
+                  const graceRem = graceEnd > 0 ? graceEnd - Date.now() : 0;
+                  const inGrace = !a.isSick && a.needsFeed && graceRem > 0;
+                  const statusIcon = a.isSick ? "🤒" : inGrace ? "🍽️⏱" : a.needsFeed ? "🍽️" : "✅";
+                  const statusHint = a.isSick
+                    ? "مريض — ادعُ صديقاً"
+                    : inGrace
+                    ? `مهلة ${Math.max(0, Math.ceil(graceRem / 60000))} د قبل المرض`
+                    : a.needsFeed
+                    ? "جائع — أطعم الآن"
+                    : feedRem > 0
+                    ? `إطعام بعد ${Math.floor(feedRem / 3600000)}س ${Math.floor((feedRem % 3600000) / 60000)}د`
+                    : "مطعَم";
+                  return (
+                  <View key={a.id} style={[s.logRow, { borderRadius: f(16, 8), flexWrap: "wrap", borderColor: inGrace ? "#FF9800" : undefined, borderWidth: inGrace ? 1.5 : 0 }]}>
+                    <Text style={[s.logName, { fontSize: f(26, 12) }]}>{a.displayName} {statusIcon}</Text>
+                    <Text style={{ color: a.isSick || inGrace ? "#C62828" : "#5A4A2A", fontWeight: "700", fontSize: f(18, 10), marginLeft: 6 }}>{statusHint}</Text>
                     <View style={{ flex: 1 }} />
                     {a.isSick ? (
                       <Text style={{ color: "#C62828", fontWeight: "800", fontSize: f(22, 11) }}>مريض — ادعُ صديقاً</Text>
@@ -359,7 +376,7 @@ export default function FarmStorage() {
                           key={c.cropType}
                           disabled={feed.isPending}
                           onPress={() => feed.mutate({ animalId: a.id, cropType: c.cropType })}
-                          style={[s.sellBtn, { borderRadius: 10, paddingVertical: 6, paddingHorizontal: 8, marginLeft: 4 }]}
+                          style={[s.sellBtn, { borderRadius: 10, paddingVertical: 6, paddingHorizontal: 8, marginLeft: 4, backgroundColor: inGrace ? "#FF9800" : undefined }]}
                         >
                           <Text style={[s.sellBtnText, { fontSize: f(20, 10) }]}>إطعام {c.cropName}</Text>
                         </Pressable>
@@ -369,7 +386,8 @@ export default function FarmStorage() {
                       <Text style={{ color: "#8A7A58", fontSize: f(20, 10) }}>لا طعام — ازرع واحصد</Text>
                     ) : null}
                   </View>
-                ))}
+                  );
+                })}
                 {!animals.length ? <Text style={s.emptyText}>لا حيوانات بعد. اشترِ من المتجر أولاً.</Text> : null}
               </View>
             ) : null}
