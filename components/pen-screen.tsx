@@ -163,7 +163,7 @@ export function PenScreen({ visible, cat, onCat, onClose, onStore, onTopUp }: Pr
   const rowH = Math.max(86, Math.round(182 * k));
   const footH = Math.max(44, Math.round(104 * k));
   const showCoop = box.w >= 640;
-  const pillW = Math.max(96, Math.min(180, Math.floor((box.w - 16 - 120) / 2.6)));
+  const pillW = Math.max(110, Math.min(200, Math.floor((box.w - 16 - 120) / 2.4)));
   const lvlBarW = box.w < 480 ? 54 : 78;
   const heroSize = Math.round(bannerH * 1.15);
 
@@ -185,8 +185,8 @@ export function PenScreen({ visible, cat, onCat, onClose, onStore, onTopUp }: Pr
               <Text style={s.levelNum}>{level}</Text>
             </View>
           </View>
-          <HudPill icon={IMG.coin} value={short(wallet)} width={pillW} onPlus={onTopUp} />
-          <HudPill icon={IMG.usdt} value={short(usdt)} width={pillW} onPlus={onTopUp} />
+          <HudPill icon={IMG.coin} value={fmt(wallet)} width={pillW} onPlus={onTopUp} />
+          <HudPill icon={IMG.usdt} value={`₮ ${fmt(usdt)}`} width={pillW} onPlus={onTopUp} />
         </View>
 
         {/* ===== عنوان الحظيرة ===== */}
@@ -244,13 +244,31 @@ export function PenScreen({ visible, cat, onCat, onClose, onStore, onTopUp }: Pr
               const ready = !!prod && !sick;
               const inFlight = !!prod && busy.has(prod.id);
               const remH = Math.floor(Math.max(0, rem) / 3600000), remM = Math.floor((Math.max(0, rem) % 3600000) / 60000);
+              // مؤقت الإطعام: من feedDeadline / graceDeadline
+              const feedEnd = a.feedDeadline ? new Date(a.feedDeadline).getTime() : 0;
+              const graceEnd = a.graceDeadline ? new Date(a.graceDeadline).getTime() : (feedEnd ? feedEnd + 30 * 60 * 1000 : 0);
+              const feedRem = feedEnd > 0 ? feedEnd - now : 0;
+              const graceRem = graceEnd > 0 ? graceEnd - now : 0;
+              const needsFeed = !sick && feedRem <= 0;
+              const inGrace = needsFeed && graceRem > 0;
               return (
-                <View key={a.id} style={[s.row, { minHeight: rowH, borderRadius: f(30, 14), backgroundColor: theme.card, borderColor: sick ? "#E57373" : theme.cardEdge, paddingHorizontal: f(18, 8), gap: f(14, 6) }]}>
-                  {/* حالة الإنتاج (يسار) */}
-                  <View style={[s.status, sick ? { backgroundColor: "#FFCDD2" } : ready ? s.statusReady : s.statusBusy, { minWidth: f(180, 78), paddingVertical: f(10, 5), borderRadius: f(22, 10) }]}>
-                    {sick ? <Text style={[s.statusText, { fontSize: f(28, 12), color: "#C62828" }]}>🤒 مريض</Text> : ready ? <Text style={[s.statusText, { fontSize: f(32, 13), color: "#6B6B6B" }]}>جاهزة</Text> : (
+                <View key={a.id} style={[s.row, { minHeight: rowH, borderRadius: f(30, 14), backgroundColor: theme.card, borderColor: sick ? "#E57373" : inGrace ? "#FF9800" : theme.cardEdge, paddingHorizontal: f(18, 8), gap: f(14, 6) }]}>
+                  {/* حالة الإنتاج / الإطعام (يسار) */}
+                  <View style={[s.status, sick ? { backgroundColor: "#FFCDD2" } : inGrace ? { backgroundColor: "#FFE0B2" } : ready ? s.statusReady : s.statusBusy, { minWidth: f(180, 78), paddingVertical: f(10, 5), borderRadius: f(22, 10) }]}>
+                    {sick ? (
+                      <Text style={[s.statusText, { fontSize: f(28, 12), color: "#C62828" }]}>🤒 مريض</Text>
+                    ) : inGrace ? (
                       <>
-                        <Text style={[s.statusLabel, { fontSize: f(26, 10.5) }]}>{a.needsFeed ? "يحتاج طعاماً" : "قيد الإنتاج"}</Text>
+                        <Text style={[s.statusLabel, { fontSize: f(24, 10), color: "#E65100" }]}>🍽️ أطعم الآن</Text>
+                        <View style={s.timerRow}><Image source={IMG.clock} resizeMode="contain" style={{ width: f(30, 13), height: f(30, 13) }} /><Text style={[s.statusText, { fontSize: f(30, 12), color: "#E65100" }]}>{hms(graceRem)}</Text></View>
+                      </>
+                    ) : needsFeed ? (
+                      <Text style={[s.statusText, { fontSize: f(26, 11), color: "#C62828" }]}>🍽️ جائع</Text>
+                    ) : ready ? (
+                      <Text style={[s.statusText, { fontSize: f(32, 13), color: "#6B6B6B" }]}>جاهزة</Text>
+                    ) : (
+                      <>
+                        <Text style={[s.statusLabel, { fontSize: f(26, 10.5) }]}>قيد الإنتاج</Text>
                         <View style={s.timerRow}><Image source={IMG.clock} resizeMode="contain" style={{ width: f(30, 13), height: f(30, 13) }} /><Text style={[s.statusText, { fontSize: f(32, 13) }]}>{hms(rem)}</Text></View>
                       </>
                     )}
@@ -265,15 +283,24 @@ export function PenScreen({ visible, cat, onCat, onClose, onStore, onTopUp }: Pr
                     </View>
                   ) : null}
 
-                  {/* الاسم والحالة */}
+                  {/* الاسم وحالة الإطعام */}
                   <View style={{ flex: 1, alignItems: "center", gap: f(8, 3) }}>
                     <Text style={[s.rowTitle, { fontSize: f(36, 14) }]} numberOfLines={2}>{a.displayName} #{a.id}</Text>
                     {sick ? (
                       <View style={s.metaRow}><Text style={[s.metaText, { fontSize: f(24, 11), color: "#C62828" }]}>ادعُ صديقاً يشتري حيواناً للعلاج</Text></View>
+                    ) : inGrace ? (
+                      <View style={s.metaRow}><Text style={[s.metaText, { fontSize: f(24, 11), color: "#E65100" }]} numberOfLines={1}>مهلة {hms(graceRem)} قبل المرض — أطعم من المخزن</Text></View>
+                    ) : needsFeed ? (
+                      <View style={s.metaRow}><Text style={[s.metaText, { fontSize: f(26, 11), color: "#C62828" }]}>أطعم من المخزن فوراً</Text></View>
                     ) : ready ? (
                       <View style={s.metaRow}><Text style={[s.metaText, { fontSize: f(26, 11), color: "#2E8F25" }]}>جاهزة للجمع</Text><Image source={IMG.check} resizeMode="contain" style={{ width: f(36, 15), height: f(36, 15) }} /></View>
                     ) : (
-                      <View style={s.metaRow}><Text style={[s.metaText, { fontSize: f(26, 11) }]} numberOfLines={1}>{a.needsFeed ? "أطعم من المخزن" : rem > 0 ? `الإنتاج بعد ${remH} س، ${remM} د` : "جارٍ التحديث…"}</Text><Image source={IMG.clock} resizeMode="contain" style={{ width: f(30, 13), height: f(30, 13) }} /></View>
+                      <View style={s.metaRow}>
+                        <Text style={[s.metaText, { fontSize: f(24, 10.5) }]} numberOfLines={1}>
+                          {feedRem > 0 ? `إطعام بعد ${hms(feedRem)}` : rem > 0 ? `إنتاج بعد ${remH}س ${remM}د` : "جارٍ التحديث…"}
+                        </Text>
+                        <Image source={IMG.clock} resizeMode="contain" style={{ width: f(30, 13), height: f(30, 13) }} />
+                      </View>
                     )}
                   </View>
 
