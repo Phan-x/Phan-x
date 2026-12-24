@@ -9,6 +9,7 @@ import { ONE_YEAR_MS } from "../shared/const.js";
 import { ENV } from "./_core/env";
 import * as wallet from "./wallet";
 import * as wheel from "./wheel";
+import * as missions from "./missions";
 
 const requestInput = z.object({ currency: z.string().min(2).max(16), amount: z.number().positive().finite(), network: z.string().max(32).optional() });
 
@@ -146,6 +147,8 @@ export const appRouter = router({
     ack: protectedProcedure.input(z.object({ spinId: z.number().int().positive() })).mutation(({ ctx, input }) => wheel.ackWheelSpin(ctx.user.id, input.spinId)),
   }),
   farm: router({
+    missions: protectedProcedure.query(({ ctx }) => missions.getMissions(ctx.user.id)),
+    claimMission: protectedProcedure.input(z.object({ mission: z.enum(["starter", "invite5"]) })).mutation(({ ctx, input }) => missions.claimMission(ctx.user.id, input.mission)),
     catalog: protectedProcedure.query(() => db.getFarmCatalog()),
     state: protectedProcedure.query(({ ctx }) => db.getFarmState(ctx.user.id)),
     buyAnimal: protectedProcedure.input(z.object({ catalogId: z.number().int().positive() })).mutation(({ ctx, input }) => db.buyFarmAnimal(ctx.user.id, input.catalogId)),
