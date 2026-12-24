@@ -10,7 +10,7 @@ import { randomUUID } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import { sql } from "drizzle-orm";
 import { getDb, ensureFarmTables } from "./db";
-import { WHEEL_PRIZES, addSpins, ensureWheelSchema, pickWheelPrize, rowsOf, wheelPrizeQuantity, type WheelPrizeKey } from "./wheel-core";
+import { WHEEL_PRIZES, WHEEL_PRODUCT_SELL_PRICE, addSpins, ensureWheelSchema, pickWheelPrize, rowsOf, wheelPrizeQuantity, type WheelPrizeKey } from "./wheel-core";
 
 const COIN = "COIN";
 const bad = (message: string): never => { throw new TRPCError({ code: "BAD_REQUEST", message }); };
@@ -88,7 +88,9 @@ async function spinWheelInner(userId: number, requestId: string) {
       await addSpins(tx, userId, 1);
     } else {
       // المنتجات تظهر في «المخزن» من farm_productions (صف مجموع = وحدة واحدة). animalId=0: ليست من حيوان.
-      await tx.execute(sql`INSERT INTO farm_productions ("userId", "animalId", "productType", "productName", amount, "producedAt", "collectedAt") VALUES (${userId}, 0, ${key}, ${meta.productName!}, 0, NOW(), NOW())`);
+      // amount = سعر البيع الثابت لجائزة العجلة حتى يظهر في المخزن ويُباع به عند «بيع الكل»
+      const sellAmount = WHEEL_PRODUCT_SELL_PRICE[key as keyof typeof WHEEL_PRODUCT_SELL_PRICE] ?? 0;
+      await tx.execute(sql`INSERT INTO farm_productions ("userId", "animalId", "productType", "productName", amount, "producedAt", "collectedAt") VALUES (${userId}, 0, ${key}, ${meta.productName!}, ${String(sellAmount)}, NOW(), NOW())`);
     }
 
     const b = rowsOf(await tx.execute(sql`SELECT spins FROM wheel_spin_balances WHERE "userId" = ${userId}`))[0];
