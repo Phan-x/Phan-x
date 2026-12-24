@@ -192,7 +192,7 @@ export default function FarmStorage() {
         <HudPill icon={IMG.coin} value={fmt(wallet)} width={pillW} onPlus={() => router.push({ pathname: "/(tabs)/assets", params: { deposit: "1" } } as never)} />
         <View style={[s.pill, { width: Math.max(pillW, 130) }]}>
           <Image source={IMG.pill} resizeMode="stretch" style={StyleSheet.absoluteFill} />
-          <Text style={{ fontSize: 18, fontWeight: "900", color: "#26A17B", marginLeft: 6 }}>₮</Text>
+          <Image source={IMG.usdt} resizeMode="contain" style={{ width: 28, height: 28, marginLeft: 2 }} />
           <Text style={s.pillText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.55}>{fmt(usdt)}</Text>
           <Pressable onPress={() => router.push({ pathname: "/(tabs)/assets", params: { deposit: "1" } } as never)} hitSlop={6} style={s.pillPlus}><Image source={IMG.plus} resizeMode="stretch" style={{ width: "100%", height: "100%" }} /></Pressable>
         </View>
