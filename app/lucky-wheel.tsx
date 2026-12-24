@@ -37,19 +37,20 @@ const PRIZE_IMG: Record<PrizeKey, any> = {
 };
 // عرض/ارتفاع صور الجوائز كما في الملفات (لضبط النسب داخل القوائم)
 const PRIZE_AR: Record<PrizeKey, number> = { egg: 154 / 135, sheep_milk: 131 / 164, goat_milk: 106 / 154, cow_milk: 113 / 158, coins: 135 / 113, gift_box: 1 };
-const PRIZE_ROWS: { key: PrizeKey; name: string; detail: string; chance: string }[] = [
-  { key: "egg", name: "بيض", detail: "بيضة واحدة", chance: "75%" },
-  { key: "sheep_milk", name: "حليب الغنم", detail: "عبوة واحدة", chance: "6.8%" },
-  { key: "goat_milk", name: "حليب الماعز", detail: "عبوة واحدة", chance: "6.2%" },
-  { key: "cow_milk", name: "حليب البقر", detail: "عبوة واحدة", chance: "5.7%" },
-  { key: "coins", name: "عملات المزرعة", detail: "حتى 200 عملة", chance: "5.7%" },
-  { key: "gift_box", name: "صندوق الهدية", detail: "دورة مجانية إضافية", chance: "0.6%" },
+/** قائمة الجوائز: الأيقونات كما هي + سعر البيع (بدون نسب مئوية أو تفاصيل الوحدة القديمة) */
+const PRIZE_ROWS: { key: PrizeKey; name: string; detail: string }[] = [
+  { key: "egg", name: "بيض", detail: "50 عملة" },
+  { key: "sheep_milk", name: "حليب الغنم", detail: "100 عملة" },
+  { key: "goat_milk", name: "حليب الماعز", detail: "125 عملة" },
+  { key: "cow_milk", name: "حليب البقر", detail: "150 عملة" },
+  { key: "coins", name: "عملات المزرعة", detail: "حتى 200 عملة" },
+  { key: "gift_box", name: "صندوق الهدية", detail: "دورة مجانية" },
 ];
 const WIN_TEXT: Record<PrizeKey, (q: number) => { name: string; amount: string; note: string }> = {
-  egg: () => ({ name: "بيضة", amount: "× 1", note: "أُضيفت إلى مخزن البيض" }),
-  sheep_milk: () => ({ name: "حليب الغنم", amount: "× 1", note: "أُضيفت عبوة إلى مخزنك" }),
-  goat_milk: () => ({ name: "حليب الماعز", amount: "× 1", note: "أُضيفت عبوة إلى مخزنك" }),
-  cow_milk: () => ({ name: "حليب البقر", amount: "× 1", note: "أُضيفت عبوة إلى مخزنك" }),
+  egg: () => ({ name: "بيضة", amount: "50 عملة", note: "أُضيفت إلى المخزن — تُباع بـ 50 عملة" }),
+  sheep_milk: () => ({ name: "حليب الغنم", amount: "100 عملة", note: "أُضيفت إلى المخزن — تُباع بـ 100 عملة" }),
+  goat_milk: () => ({ name: "حليب الماعز", amount: "125 عملة", note: "أُضيفت إلى المخزن — تُباع بـ 125 عملة" }),
+  cow_milk: () => ({ name: "حليب البقر", amount: "150 عملة", note: "أُضيفت إلى المخزن — تُباع بـ 150 عملة" }),
   coins: (q) => ({ name: "عملات المزرعة", amount: `+ ${q}`, note: "أُضيفت إلى رصيد عملاتك" }),
   gift_box: () => ({ name: "صندوق الهدية", amount: "+1 دورة", note: "حصلت على دورة مجانية إضافية" }),
 };
@@ -251,7 +252,6 @@ export default function LuckyWheelScreen() {
                     <Text style={s.prizeName}>{r.name}</Text>
                     <Text style={s.prizeDetail}>{r.detail}</Text>
                   </View>
-                  <View style={s.chance}><Text style={s.chanceText}>{r.chance}</Text></View>
                 </View>
               ))}
             </View>
