@@ -129,28 +129,27 @@ function At({ u, bw, bh, src, x, y, w, h, side = "L" }: G & { src: any; x: numbe
 }
 function Pill({ u, bw, bh, x0, x1 }: G & { x0: number; x1: number; value?: string }) {
   return (
-    <View pointerEvents="none" style={{ position: "absolute", left: px(x0, "L", u, bw), top: py(33, u, bh), width: (x1 - x0) * u, height: 43 * u, borderRadius: 22 * u, overflow: "visible", borderWidth: 1.5, borderColor: "#B98A45" }}>
-      <Image source={IMG.pill} resizeMode="stretch" style={{ width: "100%", height: "100%", borderRadius: 22 * u }} />
+    <View pointerEvents="none" style={{ position: "absolute", left: px(x0, "L", u, bw), top: py(36, u, bh), width: (x1 - x0) * u, height: 36 * u, borderRadius: 18 * u, overflow: "hidden", borderWidth: 1.5, borderColor: "#B98A45" }}>
+      <Image source={IMG.pill} resizeMode="stretch" style={{ width: "100%", height: "100%", borderRadius: 18 * u }} />
     </View>
   );
 }
-function Num({ u, bw, bh, cx, value, width = 120 }: G & { cx: number; value: string; width?: number }) {
-  const w = Math.max(width * u, 70);
+function Num({ u, bw, bh, cx, value, width = 90 }: G & { cx: number; value: string; width?: number }) {
   return (
     <Text
       pointerEvents="none"
       numberOfLines={1}
       adjustsFontSizeToFit
-      minimumFontScale={0.45}
+      minimumFontScale={0.5}
       style={{
         position: "absolute",
         left: px(cx - width / 2, "L", u, bw),
-        top: py(33, u, bh),
-        width: w,
-        height: 43 * u,
-        lineHeight: 43 * u,
+        top: py(36, u, bh),
+        width: width * u,
+        height: 36 * u,
+        lineHeight: 36 * u,
         textAlign: "center",
-        fontSize: 24 * u,
+        fontSize: 18 * u,
         fontWeight: "900",
         color: INK,
         includeFontPadding: false,
@@ -162,7 +161,7 @@ function Num({ u, bw, bh, cx, value, width = 120 }: G & { cx: number; value: str
 }
 function Plus({ u, bw, bh, src, x, onPress }: G & { src: any; x: number; onPress: () => void }) {
   return (
-    <Pressable onPress={onPress} style={{ position: "absolute", left: px(x, "L", u, bw), top: py(27, u, bh), width: 54 * u, height: 54 * u }}>
+    <Pressable onPress={onPress} style={{ position: "absolute", left: px(x, "L", u, bw), top: py(30, u, bh), width: 46 * u, height: 46 * u }}>
       <Image source={src} resizeMode="stretch" style={{ width: "100%", height: "100%" }} />
     </Pressable>
   );
@@ -343,20 +342,21 @@ export default function FarmScreen() {
             const barX0 = 205, barX1 = 410;
             return (
               <>
-                {/* الشريط العلوي: عملات ذهبية | USDT في الوسط | حيوانات — أرقام كاملة واضحة */}
-                <Pill {...G} x0={430} x1={655} value="" />
-                <At {...G} src={IMG.coin} x={398} y={11} w={72} h={75} />
-                <Num {...G} cx={545} value={fmt(coins)} width={155} />
-                <Plus {...G} src={IMG.plus} x={630} onPress={() => router.push({ pathname: "/(tabs)/assets", params: { deposit: "1" } } as never)} />
-                {/* رصيد USDT — رقم كامل مع ₮ */}
-                <Pill {...G} x0={680} x1={960} value="" />
-                <Text pointerEvents="none" style={{ position: "absolute", left: X(688), top: Y(26), width: 36 * u, height: 40 * u, lineHeight: 40 * u, textAlign: "center", fontSize: 26 * u, fontWeight: "900", color: "#26A17B", textShadowColor: "#fff", textShadowRadius: 2 }}>₮</Text>
-                <Num {...G} cx={820} value={fmt(usdtBal)} width={175} />
-                <Plus {...G} src={IMG.plus2} x={935} onPress={() => router.push({ pathname: "/(tabs)/assets", params: { deposit: "1" } } as never)} />
-                <Pill {...G} x0={1080} x1={1225} value="" />
-                <At {...G} src={IMG.token} x={1045} y={12} w={72} h={70} />
-                <Num {...G} cx={1160} value={String(animals.length)} width={80} />
-                <Plus {...G} src={IMG.plus3} x={1200} onPress={() => router.push("/(tabs)/store")} />
+                {/* الشريط العلوي: عملات | USDT | حيوانات — خانات أصغر متناسقة */}
+                <Pill {...G} x0={475} x1={640} value="" />
+                <At {...G} src={IMG.coin} x={442} y={14} w={58} h={60} />
+                <Num {...G} cx={560} value={fmt(coins)} width={120} />
+                <Plus {...G} src={IMG.plus} x={612} onPress={() => router.push({ pathname: "/(tabs)/assets", params: { deposit: "1" } } as never)} />
+                {/* رصيد USDT */}
+                <Pill {...G} x0={700} x1={870} value="" />
+                <Text pointerEvents="none" style={{ position: "absolute", left: X(708), top: Y(28), width: 30 * u, height: 34 * u, lineHeight: 34 * u, textAlign: "center", fontSize: 22 * u, fontWeight: "900", color: "#26A17B", textShadowColor: "#fff", textShadowRadius: 2 }}>₮</Text>
+                <Num {...G} cx={795} value={fmt(usdtBal)} width={110} />
+                <Plus {...G} src={IMG.plus2} x={845} onPress={() => router.push({ pathname: "/(tabs)/assets", params: { deposit: "1" } } as never)} />
+                {/* عدد الحيوانات */}
+                <Pill {...G} x0={1065} x1={1200} value="" />
+                <At {...G} src={IMG.token} x={1030} y={14} w={58} h={58} />
+                <Num {...G} cx={1140} value={String(animals.length)} width={70} />
+                <Plus {...G} src={IMG.plus3} x={1175} onPress={() => router.push("/(tabs)/store")} />
                 {sickCount > 0 ? (
                   <View pointerEvents="none" style={{ position: "absolute", left: X(720), top: Y(78), width: 200 * u, alignItems: "center" }}>
                     <Text style={{ fontSize: 16 * u, fontWeight: "900", color: "#C62828", backgroundColor: "rgba(255,255,255,0.85)", paddingHorizontal: 8 * u, borderRadius: 8 * u }}>🤒 مرضى: {sickCount} — ادعُ صديقاً للعلاج</Text>
