@@ -2862,8 +2862,10 @@ export async function rejectWithdrawal(
 const FARM_CURRENCY = "COIN"; // عملات المزرعة: داخل اللعبة فقط، غير قابلة للسحب
 export const COINS_PER_USDT = 100n; // سعر ثابت: 1 USDT = 100 عملة مزرعة
 const FARM_CYCLE_MS = 24 * 60 * 60 * 1000;
-/** دورة الإطعام والمرض: 10 ساعات */
+/** دورة الإطعام: 10 ساعات */
 const FEED_CYCLE_MS = 10 * 60 * 60 * 1000;
+/** مهلة إضافية قبل المرض بعد انتهاء دورة الإطعام: 30 دقيقة */
+const FEED_GRACE_MS = 30 * 60 * 1000;
 /** دورة نمو المحاصيل: 10 ساعات */
 const CROP_GROW_MS = 10 * 60 * 60 * 1000;
 /** كمية المحصول عند الحصاد */
@@ -3009,13 +3011,13 @@ export async function getFarmState(userId: number) {
     for (const animal of owned) {
       const lastFed = animal.lastFedAt ? new Date(animal.lastFedAt).getTime() : 0;
       const isSick = !!animal.sickAt;
-      // مرض تلقائي إن مرّت 10 ساعات دون إطعام
-      if (!isSick && lastFed > 0 && now.getTime() - lastFed >= FEED_CYCLE_MS) {
+      // مرض تلقائي فقط بعد انتهاء دورة الإطعام (10س) + مهلة السماح (30د)
+      if (!isSick && lastFed > 0 && now.getTime() - lastFed >= FEED_CYCLE_MS + FEED_GRACE_MS) {
         await tx.update(farmAnimals).set({ sickAt: now }).where(eq(farmAnimals.id, animal.id));
         continue; // مريض → لا إنتاج
       }
       if (isSick) continue;
-      // لا إنتاج إن لم يُطعم خلال النافذة الحالية
+      // لا إنتاج إن لم يُطعم خلال النافذة الحالية (بعد 10 ساعات يتوقف الإنتاج حتى الإطعام)
       if (!lastFed || now.getTime() - lastFed >= FEED_CYCLE_MS) continue;
       if (animal.nextProductionAt.getTime() > now.getTime()) continue;
       const pending = await tx.select({ id: farmProductions.id }).from(farmProductions).where(and(eq(farmProductions.animalId, animal.id), sql`${farmProductions.collectedAt} IS NULL`)).limit(1);
@@ -3035,14 +3037,27 @@ export async function getFarmState(userId: number) {
   const animalsView = animals.map((a) => {
     const lastFed = a.lastFedAt ? new Date(a.lastFedAt).getTime() : 0;
     const sick = !!a.sickAt;
-    const needsFeed = !sick && (!lastFed || now.getTime() - lastFed >= FEED_CYCLE_MS * 0.8);
+    const elapsed = lastFed > 0 ? now.getTime() - lastFed : Number.POSITIVE_INFINITY;
+    // يحتاج طعاماً: انتهت دورة الـ10 ساعات وما زال ضمن مهلة الـ30 دقيقة (أو لم يُطعم أصلاً)
+    const needsFeed = !sick && elapsed >= FEED_CYCLE_MS;
+    // ضمن مهلة السماح: بعد 10س وقبل 10س+30د
+    const inGrace = needsFeed && elapsed < FEED_CYCLE_MS + FEED_GRACE_MS;
     const feedDeadline = lastFed ? new Date(lastFed + FEED_CYCLE_MS).toISOString() : null;
+    const graceDeadline = lastFed ? new Date(lastFed + FEED_CYCLE_MS + FEED_GRACE_MS).toISOString() : null;
+    // الوقت المتبقي حتى موعد الإطعام التالي (موجب أثناء الدورة، صفر أو سالب بعدها)
+    const feedRemainingMs = lastFed ? Math.max(0, lastFed + FEED_CYCLE_MS - now.getTime()) : 0;
+    // الوقت المتبقي من مهلة السماح (موجب فقط أثناء المهلة)
+    const graceRemainingMs = inGrace ? Math.max(0, lastFed + FEED_CYCLE_MS + FEED_GRACE_MS - now.getTime()) : 0;
     return {
       ...a,
       isSick: sick,
       needsFeed,
+      inGrace,
       feedDeadline,
-      canProduce: !sick && lastFed > 0 && now.getTime() - lastFed < FEED_CYCLE_MS,
+      graceDeadline,
+      feedRemainingMs,
+      graceRemainingMs,
+      canProduce: !sick && lastFed > 0 && elapsed < FEED_CYCLE_MS,
     };
   });
   const fieldsView = cropFields.map((f) => {
@@ -3065,7 +3080,7 @@ export async function getFarmState(userId: number) {
     productions,
     wallet: balances.find((b) => b.currency === FARM_CURRENCY)?.amount ?? "0",
     usdt: balances.find((b) => b.currency === "USDT")?.amount ?? "0",
-    crops: { stock: stockView, fields: fieldsView, growMs: CROP_GROW_MS, feedMs: FEED_CYCLE_MS, feedCost: FEED_COST, harvestYield: CROP_HARVEST_YIELD },
+    crops: { stock: stockView, fields: fieldsView, growMs: CROP_GROW_MS, feedMs: FEED_CYCLE_MS, graceMs: FEED_GRACE_MS, feedCost: FEED_COST, harvestYield: CROP_HARVEST_YIELD },
     now: now.toISOString(),
   };
 }
