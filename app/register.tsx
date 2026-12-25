@@ -4,7 +4,6 @@ import { ActivityIndicator, Image, KeyboardAvoidingView, Platform, Pressable, Sa
 import { router, useLocalSearchParams } from "expo-router";
 import { trpc } from "@/lib/trpc";
 import * as Auth from "@/lib/_core/auth";
-import { isIdentityVerified } from "@/lib/identity-verification";
 
 const noOutline: any = { outlineStyle: "none", outlineWidth: 0 };
 
@@ -95,13 +94,10 @@ export default function RegisterScreen() {
       await Auth.setUserInfo(data.user as any);
       utils.auth.me.setData(undefined, data.user);
 
-      // Verification remains local, but is scoped to this newly created account.
-      // A different account on the same device will have its own verification key.
-      const verified = await isIdentityVerified(data.user.id);
       setStatus({ ok: true, text: "تم إنشاء الحساب بنجاح" });
       await new Promise((r) => setTimeout(r, 700));
       setLoading(false);
-      router.replace(verified ? "/(tabs)" : "/verify-identity");
+      router.replace("/(tabs)");
     },
     onError: (err) => {
       setLoading(false);
