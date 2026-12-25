@@ -1,17 +1,6 @@
 import React, { useEffect, useState } from "react";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
-import {
-  View,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  Pressable,
-  StyleSheet,
-  SafeAreaView,
-  KeyboardAvoidingView,
-  Platform,
-  ScrollView,
-} from "react-native";
+import { ActivityIndicator, Image, KeyboardAvoidingView, Modal, Platform, Pressable, SafeAreaView, ScrollView, StyleSheet, Text, TextInput, type TextInputProps, useWindowDimensions, View } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import { trpc } from "@/lib/trpc";
 import * as Auth from "@/lib/_core/auth";
@@ -40,12 +29,49 @@ const COUNTRY_CODES = [
   { code: "+90", flag: "🇹🇷", name: "تركيا" },
 ];
 
-const P = {
-  bg: "#000000", card: "#1A1A1C", field: "#0F0F10", border: "rgba(255,255,255,0.12)",
-  text: "#FFFFFF", muted: "#8A8A8E", accent: "#FFE600", onAccent: "#14120A",
-  soft: "rgba(255,230,0,0.12)",
-};
 const noOutline: any = { outlineStyle: "none", outlineWidth: 0 };
+
+// عناصر التصميم المقصوصة؛ الإحداثيات على لوحة 1024×1784
+const ART = {
+  bg: require("../assets/register/bg.jpg"),
+  panel: require("../assets/register/panel.png"),
+  kids: require("../assets/register/kids.png"),
+  title: require("../assets/register/title.png"),
+  rEmail: require("../assets/register/ribbon-email.png"),
+  rPhone: require("../assets/register/ribbon-blank.png"),
+  rPass: require("../assets/register/ribbon-password.png"),
+  rConfirm: require("../assets/register/ribbon-confirm.png"),
+  rRef: require("../assets/register/ribbon-referral.png"),
+  mail: require("../assets/register/mail.png"),
+  lock: require("../assets/register/lock.png"),
+  shield: require("../assets/register/shield.png"),
+  gift: require("../assets/register/gift.png"),
+  button: require("../assets/register/button.png"),
+  close: require("../assets/register/close.png"),
+  milk: require("../assets/register/milk.png"),
+  hay: require("../assets/register/hay.png"),
+};
+type Box = number[];
+const at = (k: number, [x, y, w, h]: Box) => ({ position: "absolute" as const, left: x * k, top: y * k, width: w * k, height: h * k });
+function Art({ k, src, box }: { k: number; src: number; box: Box }) {
+  return <Image source={src} resizeMode="stretch" fadeDuration={0} style={[at(k, box), { pointerEvents: "none" }]} />;
+}
+function Field({ k, y, lead, shown, onToggle, ...input }: TextInputProps & { k: number; y: number; lead?: React.ReactNode; shown?: boolean; onToggle?: () => void }) {
+  const fontSize = Math.max(11, 31 * k);
+  return (
+    <View style={[at(k, [134, y, 758, 104]), styles.field, { borderRadius: 30 * k, borderWidth: Math.max(1.5, 5 * k) }]}>
+      {/* مساحة الأيقونة المرسومة فوق الحقل */}
+      {lead ?? <View style={{ width: 132 * k }} />}
+      <TextInput {...input} underlineColorAndroid="transparent" placeholderTextColor="#9C8468" autoCapitalize="none" autoCorrect={false} textAlign="right" accessibilityLabel={input.accessibilityLabel ?? input.placeholder} style={[styles.input, noOutline, { fontSize, paddingRight: 28 * k }]} />
+      {onToggle ? (
+        <Pressable onPress={onToggle} hitSlop={8} style={[styles.toggle, { gap: 6 * k, paddingHorizontal: 14 * k, marginRight: 14 * k }]}>
+          <MaterialIcons name={shown ? "visibility-off" : "visibility"} size={44 * k} color="#D98E04" />
+          <Text style={[styles.brown, { fontSize: fontSize * 0.95 }]}>{shown ? "إخفاء" : "إظهار"}</Text>
+        </Pressable>
+      ) : null}
+    </View>
+  );
+}
 
 export default function RegisterScreen() {
   const params = useLocalSearchParams<{ ref?: string }>();
@@ -69,12 +95,16 @@ export default function RegisterScreen() {
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const utils = trpc.useUtils();
+  const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
+  const fail = (text: string) => setStatus({ ok: false, text });
+  const { width } = useWindowDimensions();
+  const k = Math.min(width, 520) / 1024;
 
   const registerMutation = trpc.auth.register.useMutation({
     onSuccess: async (data) => {
       if (!data.token) {
         setLoading(false);
-        alert("تعذر إنشاء جلسة تسجيل الدخول. يرجى المحاولة مرة أخرى.");
+        fail("تعذر إنشاء جلسة تسجيل الدخول. يرجى المحاولة مرة أخرى.");
         return;
       }
 
@@ -87,6 +117,8 @@ export default function RegisterScreen() {
       // Verification remains local, but is scoped to this newly created account.
       // A different account on the same device will have its own verification key.
       const verified = await isIdentityVerified(data.user.id);
+      setStatus({ ok: true, text: "تم إنشاء الحساب بنجاح" });
+      await new Promise((r) => setTimeout(r, 700));
       setLoading(false);
       router.replace(verified ? "/(tabs)" : "/verify-identity");
     },
@@ -98,28 +130,41 @@ export default function RegisterScreen() {
         err.message !== "حدث خطأ غير متوقع، الرجاء المحاولة مرة أخرى"
           ? err.message
           : "تعذر إنشاء الحساب. تحقق من البيانات أو جرّب بريداً إلكترونياً آخر.";
-      alert(msg);
+      fail(msg);
     },
   });
 
   const handleRegister = async () => {
+    setStatus(null);
+    const digits = phone.replace(/\s/g, "");
     if (!email.trim()) {
-      alert("يرجى إدخال البريد الإلكتروني");
+      fail("يرجى إدخال البريد الإلكتروني");
+      return;
+    }
+
+    if (!/^\S+@\S+\.\S+$/.test(email.trim())) {
+      fail("صيغة البريد الإلكتروني غير صحيحة");
+      return;
+    }
+
+    // الهاتف اختياري كما في النظام الحالي، ويُفحص إن أُدخل
+    if (digits && (!/^\d{6,14}$/.test(digits) || !COUNTRY_CODES.some((c) => c.code === countryCode))) {
+      fail("رقم الهاتف غير صحيح. أدخل الأرقام دون رمز الدولة");
       return;
     }
 
     if (!password) {
-      alert("يرجى إدخال كلمة المرور");
+      fail("يرجى إدخال كلمة المرور");
       return;
     }
 
     if (password.length < 8) {
-      alert("يجب أن تكون كلمة المرور 8 أحرف على الأقل");
+      fail("يجب أن تكون كلمة المرور 8 أحرف على الأقل");
       return;
     }
 
     if (password !== confirmPassword) {
-      alert("كلمتا المرور غير متطابقتين");
+      fail("كلمتا المرور غير متطابقتين");
       return;
     }
 
@@ -141,277 +186,103 @@ export default function RegisterScreen() {
       email: email.trim(),
       password,
       referralCode: referralCode.trim() || undefined,
-      phone: phone.trim() ? `${countryCode}${phone.trim()}` : undefined,
+      phone: digits ? `${countryCode}${digits}` : undefined,
     });
   };
 
+  const small = Math.max(10, 26 * k);
+  const phoneLead = (
+    <Pressable onPress={() => setShowCountryPicker(true)} accessibilityLabel="رمز الدولة" style={[styles.toggle, { marginLeft: 14 * k, paddingHorizontal: 14 * k, gap: 6 * k }]}>
+      <Text style={[styles.brown, { fontSize: Math.max(11, 31 * k) }]}>{COUNTRY_CODES.find((c) => c.code === countryCode)?.flag} {countryCode} ▾</Text>
+    </Pressable>
+  );
+
   return (
     <SafeAreaView style={styles.container}>
-      <KeyboardAvoidingView
-        style={styles.flex}
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
-      >
-        <ScrollView
-          contentContainerStyle={styles.scroll}
-          keyboardShouldPersistTaps="handled"
-        >
-          {/* Header */}
-          <View style={styles.header}>
-            <TouchableOpacity
-              style={styles.backButton}
-              onPress={() => router.back()}
-            >
-              <MaterialIcons name="arrow-forward" size={22} color={P.text} />
-            </TouchableOpacity>
-
-            <View style={styles.logoSmall}>
-              <Text style={styles.logoText}>C</Text>
+      <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+        <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
+          <View style={{ width: 1024 * k, height: 1784 * k, overflow: "hidden" }}>
+            <Art k={k} src={ART.bg} box={[0, 0, 1024, 1784]} />
+            <Art k={k} src={ART.panel} box={[71, 397, 886, 1318]} />
+            <Art k={k} src={ART.kids} box={[237, 30, 548, 260]} />
+            <Art k={k} src={ART.title} box={[149, 0, 718, 413]} />
+            <Art k={k} src={ART.rEmail} box={[502, 439, 392, 74]} />
+            <Art k={k} src={ART.rPhone} box={[502, 631, 392, 74]} />
+            <Art k={k} src={ART.rPass} box={[502, 819, 392, 74]} />
+            <Art k={k} src={ART.rConfirm} box={[502, 1014, 392, 74]} />
+            <Art k={k} src={ART.rRef} box={[502, 1203, 392, 74]} />
+            <View style={[at(k, [503, 632, 390, 68]), styles.center]}>
+              <Text style={[styles.ribbonText, { fontSize: 36 * k }]}>رقم الهاتف</Text>
             </View>
 
-            <Text style={styles.brand}>CwaAX</Text>
+            <Field k={k} y={508} placeholder="أدخل البريد الإلكتروني" value={email} onChangeText={setEmail} keyboardType="email-address" />
+            <Field k={k} y={696} placeholder="رقم الهاتف (اختياري)" value={phone} onChangeText={setPhone} keyboardType="phone-pad" lead={phoneLead} />
+            <Field k={k} y={884} placeholder="أدخل كلمة المرور" value={password} onChangeText={setPassword} secureTextEntry={!showPassword} shown={showPassword} onToggle={() => setShowPassword(!showPassword)} />
+            <Field k={k} y={1081} placeholder="أعد إدخال كلمة المرور" value={confirmPassword} onChangeText={setConfirmPassword} secureTextEntry={!showConfirmPassword} shown={showConfirmPassword} onToggle={() => setShowConfirmPassword(!showConfirmPassword)} />
+            <Field k={k} y={1269} placeholder="اختياري" accessibilityLabel="كود الإحالة" value={referralCode} onChangeText={setReferralCode} />
+
+            <Art k={k} src={ART.mail} box={[156, 517, 100, 77]} />
+            <Art k={k} src={ART.lock} box={[154, 865, 105, 120]} />
+            <Art k={k} src={ART.shield} box={[149, 1062, 112, 125]} />
+            <Art k={k} src={ART.gift} box={[147, 1249, 120, 116]} />
+
+            <View accessibilityLiveRegion="polite" style={[at(k, [134, 1378, 758, 70]), styles.center]}>
+              <Text numberOfLines={2} adjustsFontSizeToFit style={{ textAlign: "center", fontWeight: "800", fontSize: status ? small : small * 0.85, color: !status ? "#8A6A45" : status.ok ? "#1E7B16" : "#B3261E" }}>
+                {status ? status.text : "بإنشاء الحساب، أنت توافق على الشروط والأحكام وسياسة الخصوصية."}
+              </Text>
+            </View>
+
+            <Pressable onPress={handleRegister} disabled={loading} accessibilityRole="button" accessibilityLabel="إنشاء حساب" style={({ pressed }) => [at(k, [192, 1451, 652, 130]), (pressed || loading) && styles.pressed]}>
+              <Image source={ART.button} resizeMode="stretch" style={{ width: "100%", height: "100%" }} />
+              {loading ? <ActivityIndicator color="#fff" style={StyleSheet.absoluteFill} /> : null}
+            </Pressable>
+
+            <Pressable onPress={() => router.push("/login")} accessibilityRole="link" style={[at(k, [240, 1590, 544, 76]), styles.link, { gap: 28 * k }]}>
+              <View style={[styles.line, { width: 90 * k }]} />
+              <Text style={[styles.brown, { fontSize: Math.max(13, 36 * k) }]}>تسجيل الدخول</Text>
+              <View style={[styles.line, { width: 90 * k }]} />
+            </Pressable>
+
+            <Art k={k} src={ART.milk} box={[0, 1486, 159, 261]} />
+            <Art k={k} src={ART.hay} box={[827, 1513, 197, 256]} />
+            <Pressable onPress={() => (router.canGoBack() ? router.back() : router.replace("/login"))} hitSlop={10} accessibilityLabel="إغلاق" style={at(k, [911, 16, 98, 98])}>
+              <Image source={ART.close} style={{ width: "100%", height: "100%" }} />
+            </Pressable>
           </View>
-
-          {/* Card */}
-          <View style={styles.card}>
-            <Text style={styles.title}>إنشاء حساب</Text>
-
-            <Text style={styles.description}>
-              أنشئ حساب CwaAX جديد وابدأ الآن
-            </Text>
-
-            {/* Email */}
-            <Text style={styles.label}>البريد الإلكتروني</Text>
-
-            <TextInput
-              underlineColorAndroid="transparent"
-              style={[styles.input, noOutline]}
-              value={email}
-              onChangeText={setEmail}
-              placeholder="أدخل البريد الإلكتروني"
-              placeholderTextColor={P.muted}
-              keyboardType="email-address"
-              autoCapitalize="none"
-              textAlign="right"
-            />
-
-            {/* Phone */}
-            <Text style={styles.label}>رقم الهاتف</Text>
-
-            <View style={styles.phonePickerContainer}>
-              <View style={styles.phoneRow}>
-                <Pressable
-                  onPress={() => setShowCountryPicker((v) => !v)}
-                  style={({ pressed }) => [styles.countryBtn, pressed && styles.pressed]}
-                >
-                  <MaterialIcons name={showCountryPicker ? "expand-less" : "expand-more"} size={18} color={P.muted} />
-                  <Text style={styles.countryBtnText}>{countryCode}</Text>
-                  <Text style={styles.countryFlag}>{COUNTRY_CODES.find((c) => c.code === countryCode)?.flag}</Text>
-                </Pressable>
-
-                <TextInput
-              underlineColorAndroid="transparent"
-                  style={[styles.input, styles.phoneInput, noOutline]}
-                  value={phone}
-                  onChangeText={setPhone}
-                  placeholder="5XXXXXXXX"
-                  placeholderTextColor={P.muted}
-                  keyboardType="phone-pad"
-                  textAlign="right"
-                />
-              </View>
-
-              {showCountryPicker && (
-                <>
-                  <Pressable style={styles.pickerBackdrop} onPress={() => setShowCountryPicker(false)} />
-                  <View style={styles.countryList}>
-                    <ScrollView style={{ maxHeight: 260 }} showsVerticalScrollIndicator={false}>
-                      {COUNTRY_CODES.map((c) => (
-                        <Pressable
-                          key={c.name}
-                          onPress={() => {
-                            setCountryCode(c.code);
-                            setShowCountryPicker(false);
-                          }}
-                          style={({ pressed }) => [
-                            styles.countryOption,
-                            c.code === countryCode && styles.countryOptionActive,
-                            pressed && styles.pressed,
-                          ]}
-                        >
-                          <Text style={styles.countryOptionCode}>{c.code}</Text>
-                          <Text style={styles.countryOptionName}>{c.name}</Text>
-                          <Text style={styles.countryFlag}>{c.flag}</Text>
-                        </Pressable>
-                      ))}
-                    </ScrollView>
-                  </View>
-                </>
-              )}
-            </View>
-
-            {/* Password */}
-            <View style={styles.passwordHeader}>
-              <Text style={styles.label}>كلمة المرور</Text>
-
-              <TouchableOpacity
-                onPress={() => setShowPassword(!showPassword)}
-              >
-                <Text style={styles.showPassword}>
-                  {showPassword ? "إخفاء" : "إظهار"}
-                </Text>
-              </TouchableOpacity>
-            </View>
-
-            <TextInput
-              underlineColorAndroid="transparent"
-              style={[styles.input, noOutline]}
-              value={password}
-              onChangeText={setPassword}
-              placeholder="8 أحرف على الأقل"
-              placeholderTextColor={P.muted}
-              secureTextEntry={!showPassword}
-              textAlign="right"
-            />
-
-            {/* Confirm Password */}
-            <View style={styles.passwordHeader}>
-              <Text style={styles.label}>تأكيد كلمة المرور</Text>
-
-              <TouchableOpacity
-                onPress={() =>
-                  setShowConfirmPassword(!showConfirmPassword)
-                }
-              >
-                <Text style={styles.showPassword}>
-                  {showConfirmPassword ? "إخفاء" : "إظهار"}
-                </Text>
-              </TouchableOpacity>
-            </View>
-
-            <TextInput
-              underlineColorAndroid="transparent"
-              style={[styles.input, noOutline]}
-              value={confirmPassword}
-              onChangeText={setConfirmPassword}
-              placeholder="أعد إدخال كلمة المرور"
-              placeholderTextColor={P.muted}
-              secureTextEntry={!showConfirmPassword}
-              textAlign="right"
-            />
-
-            {/* Referral */}
-            <Text style={styles.label}>كود الإحالة</Text>
-
-            <TextInput
-              underlineColorAndroid="transparent"
-              style={[styles.input, noOutline]}
-              value={referralCode}
-              onChangeText={setReferralCode}
-              placeholder="اختياري"
-              placeholderTextColor={P.muted}
-              autoCapitalize="none"
-              textAlign="right"
-            />
-
-            {/* Terms */}
-            <View style={styles.termsRow}>
-              <Text style={styles.termsText}>
-                بإنشاء الحساب، أنت توافق على الشروط والأحكام وسياسة الخصوصية.
-              </Text>
-            </View>
-
-            {/* Register */}
-            <TouchableOpacity
-              style={[styles.registerButton, loading && styles.disabled]}
-              onPress={handleRegister}
-              disabled={loading}
-            >
-              <Text style={styles.registerText}>
-                {loading ? "جاري إنشاء الحساب..." : "إنشاء حساب"}
-              </Text>
-            </TouchableOpacity>
-
-            {/* Login */}
-            <View style={styles.loginRow}>
-              <Text style={styles.loginQuestion}>
-                لديك حساب بالفعل؟
-              </Text>
-
-              <TouchableOpacity onPress={() => router.push("/login")}>
-                <Text style={styles.loginLink}> تسجيل الدخول</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-
-          <Text style={styles.footer}>CwaAX</Text>
         </ScrollView>
       </KeyboardAvoidingView>
+
+      <Modal visible={showCountryPicker} transparent animationType="fade" onRequestClose={() => setShowCountryPicker(false)}>
+        <Pressable style={styles.backdrop} onPress={() => setShowCountryPicker(false)}>
+          <ScrollView style={styles.list}>
+            {COUNTRY_CODES.map((c) => (
+              <Pressable key={c.name} onPress={() => { setCountryCode(c.code); setShowCountryPicker(false); }} style={[styles.option, c.code === countryCode && { backgroundColor: "#F6DFAE" }]}>
+                <Text style={styles.code}>{c.code}</Text>
+                <Text style={styles.code}>{c.name} {c.flag}</Text>
+              </Pressable>
+            ))}
+          </ScrollView>
+        </Pressable>
+      </Modal>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
-  container: { flex: 1, backgroundColor: P.bg },
-  scroll: { flexGrow: 1, paddingHorizontal: 20, paddingVertical: 30, justifyContent: "center" },
-
-  header: { alignItems: "center", justifyContent: "center", marginBottom: 24, position: "relative" },
-  backButton: { position: "absolute", right: 0, top: 4, width: 44, height: 44, borderRadius: 22, backgroundColor: P.card, borderWidth: 1, borderColor: P.border, alignItems: "center", justifyContent: "center" },
-  backText: { fontSize: 30, color: P.text, marginTop: -3 },
-
-  logoContainer: { alignItems: "center", marginBottom: 28 },
-  logo: { width: 68, height: 68, borderRadius: 22, backgroundColor: P.accent, alignItems: "center", justifyContent: "center", marginBottom: 14 },
-  logoSmall: { width: 54, height: 54, borderRadius: 18, backgroundColor: P.accent, alignItems: "center", justifyContent: "center", marginBottom: 8 },
-  logoText: { color: P.onAccent, fontSize: 34, fontWeight: "900" },
-  brand: { fontSize: 28, fontWeight: "900", color: P.text, letterSpacing: 0.5 },
-  subtitle: { marginTop: 6, fontSize: 14, color: P.muted },
-
-  card: { width: "100%", backgroundColor: P.card, borderRadius: 26, padding: 22, borderWidth: 1, borderColor: P.border },
-  title: { fontSize: 26, fontWeight: "900", color: P.text, textAlign: "right", marginBottom: 8 },
-  description: { fontSize: 14, color: P.muted, textAlign: "right", marginBottom: 24 },
-  label: { fontSize: 14, fontWeight: "700", color: P.text, textAlign: "right", marginBottom: 8 },
-  input: { height: 54, borderWidth: 1, borderColor: P.border, borderRadius: 16, backgroundColor: P.field, paddingHorizontal: 16, color: P.text, fontSize: 15, marginBottom: 18 },
-  pressed: { opacity: 0.7 },
-
-  methodTabs: { flexDirection: "row", backgroundColor: P.field, borderRadius: 16, padding: 4, marginBottom: 20, borderWidth: 1, borderColor: P.border },
-  methodTab: { flex: 1, height: 42, alignItems: "center", justifyContent: "center", borderRadius: 12 },
-  methodTabActive: { backgroundColor: P.accent },
-  methodTabText: { color: P.muted, fontSize: 14, fontWeight: "700" },
-  methodTabTextActive: { color: P.onAccent, fontWeight: "900" },
-
-  phonePickerContainer: { position: "relative", zIndex: 1000, elevation: 1000 },
-  phoneRow: { width: "100%", flexDirection: "row", gap: 10, marginBottom: 18, alignItems: "stretch" },
-  phoneInput: { flex: 1, width: 0, minWidth: 0, flexShrink: 1, marginBottom: 0 },
-  countryBtn: { flexShrink: 0, flexDirection: "row", alignItems: "center", gap: 4, height: 54, paddingHorizontal: 12, borderWidth: 1, borderColor: P.border, borderRadius: 16, backgroundColor: P.field },
-  countryBtnText: { color: P.text, fontSize: 15, fontWeight: "700" },
-  countryFlag: { fontSize: 18 },
-  pickerBackdrop: { position: "absolute", top: 0, left: -400, right: -400, bottom: -2000, zIndex: 1001, elevation: 1001 },
-  countryList: { position: "absolute", top: 60, right: 0, width: 230, backgroundColor: "#222225", borderRadius: 16, borderWidth: 1, borderColor: P.border, paddingVertical: 6, shadowColor: "#000", shadowOpacity: 0.5, shadowRadius: 14, shadowOffset: { width: 0, height: 6 }, zIndex: 1002, elevation: 1002 },
-  countryOption: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingVertical: 11, paddingHorizontal: 14 },
-  countryOptionActive: { backgroundColor: P.soft },
-  countryOptionCode: { color: P.muted, fontSize: 13, fontWeight: "600" },
-  countryOptionName: { color: P.text, fontSize: 14, fontWeight: "600" },
-
-  passwordHeader: { flexDirection: "row-reverse", alignItems: "center", justifyContent: "space-between" },
-  showPassword: { color: P.accent, fontSize: 13, fontWeight: "800", marginBottom: 8 },
-  forgotContainer: { alignItems: "flex-start", marginTop: -5, marginBottom: 20 },
-  forgot: { color: P.accent, fontSize: 13, fontWeight: "700" },
-
-  termsRow: { marginTop: 2, marginBottom: 20 },
-  termsText: { color: P.muted, fontSize: 12, lineHeight: 19, textAlign: "right" },
-
-  loginButton: { height: 56, borderRadius: 28, backgroundColor: P.accent, alignItems: "center", justifyContent: "center" },
-  loginText: { color: P.onAccent, fontSize: 17, fontWeight: "900" },
-  registerButton: { height: 56, borderRadius: 28, backgroundColor: P.accent, alignItems: "center", justifyContent: "center" },
-  registerText: { color: P.onAccent, fontSize: 17, fontWeight: "900" },
-  disabled: { opacity: 0.6 },
-
-  registerRow: { flexDirection: "row-reverse", justifyContent: "center", alignItems: "center", marginTop: 22 },
-  registerQuestion: { color: P.muted, fontSize: 14 },
-  registerLink: { color: P.accent, fontSize: 14, fontWeight: "900" },
-  loginRow: { flexDirection: "row-reverse", justifyContent: "center", alignItems: "center", marginTop: 22 },
-  loginQuestion: { color: P.muted, fontSize: 14 },
-  loginLink: { color: P.accent, fontSize: 14, fontWeight: "900" },
-
-  footer: { textAlign: "center", color: P.muted, fontSize: 11, lineHeight: 18, marginTop: 24, paddingHorizontal: 15 },
+  container: { flex: 1, backgroundColor: "#5FA52E" },
+  scroll: { flexGrow: 1, alignItems: "center" },
+  field: { flexDirection: "row", alignItems: "center", backgroundColor: "#FCF1DC", borderColor: "#EBC17E" },
+  input: { flex: 1, minWidth: 0, height: "100%", color: "#5A3A12", fontWeight: "700", paddingVertical: 0 },
+  toggle: { flexDirection: "row", alignItems: "center", backgroundColor: "#F8E5BD", borderRadius: 99, paddingVertical: 3 },
+  brown: { color: "#7A4A0E", fontWeight: "900" },
+  ribbonText: { color: "#FFF6E2", fontWeight: "900" },
+  code: { color: "#5A3A12", fontWeight: "800" },
+  center: { alignItems: "center", justifyContent: "center" },
+  link: { flexDirection: "row", alignItems: "center", justifyContent: "center" },
+  line: { height: 2, borderRadius: 2, backgroundColor: "#8A5A24" },
+  pressed: { opacity: 0.75 },
+  backdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.45)", justifyContent: "center", alignItems: "center", padding: 30 },
+  list: { flexGrow: 0, maxHeight: "80%", width: 260, backgroundColor: "#FFF6E2", borderRadius: 18 },
+  option: { flexDirection: "row", justifyContent: "space-between", padding: 13 },
 });
