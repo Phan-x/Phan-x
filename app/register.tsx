@@ -1,33 +1,10 @@
 import React, { useEffect, useState } from "react";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
-import { ActivityIndicator, Image, KeyboardAvoidingView, Modal, Platform, Pressable, SafeAreaView, ScrollView, StyleSheet, Text, TextInput, type TextInputProps, useWindowDimensions, View } from "react-native";
+import { ActivityIndicator, Image, KeyboardAvoidingView, Platform, Pressable, SafeAreaView, ScrollView, StyleSheet, Text, TextInput, type TextInputProps, useWindowDimensions, View } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import { trpc } from "@/lib/trpc";
 import * as Auth from "@/lib/_core/auth";
 import { isIdentityVerified } from "@/lib/identity-verification";
-
-const COUNTRY_CODES = [
-  { code: "+966", flag: "🇸🇦", name: "السعودية" },
-  { code: "+971", flag: "🇦🇪", name: "الإمارات" },
-  { code: "+965", flag: "🇰🇼", name: "الكويت" },
-  { code: "+973", flag: "🇧🇭", name: "البحرين" },
-  { code: "+974", flag: "🇶🇦", name: "قطر" },
-  { code: "+968", flag: "🇴🇲", name: "عُمان" },
-  { code: "+20", flag: "🇪🇬", name: "مصر" },
-  { code: "+962", flag: "🇯🇴", name: "الأردن" },
-  { code: "+961", flag: "🇱🇧", name: "لبنان" },
-  { code: "+964", flag: "🇮🇶", name: "العراق" },
-  { code: "+963", flag: "🇸🇾", name: "سوريا" },
-  { code: "+967", flag: "🇾🇪", name: "اليمن" },
-  { code: "+212", flag: "🇲🇦", name: "المغرب" },
-  { code: "+216", flag: "🇹🇳", name: "تونس" },
-  { code: "+213", flag: "🇩🇿", name: "الجزائر" },
-  { code: "+218", flag: "🇱🇾", name: "ليبيا" },
-  { code: "+249", flag: "🇸🇩", name: "السودان" },
-  { code: "+1", flag: "🇺🇸", name: "الولايات المتحدة" },
-  { code: "+44", flag: "🇬🇧", name: "بريطانيا" },
-  { code: "+90", flag: "🇹🇷", name: "تركيا" },
-];
 
 const noOutline: any = { outlineStyle: "none", outlineWidth: 0 };
 
@@ -38,7 +15,6 @@ const ART = {
   kids: require("../assets/register/kids.png"),
   title: require("../assets/register/title.png"),
   rEmail: require("../assets/register/ribbon-email.png"),
-  rPhone: require("../assets/register/ribbon-blank.png"),
   rPass: require("../assets/register/ribbon-password.png"),
   rConfirm: require("../assets/register/ribbon-confirm.png"),
   rRef: require("../assets/register/ribbon-referral.png"),
@@ -56,18 +32,26 @@ const at = (k: number, [x, y, w, h]: Box) => ({ position: "absolute" as const, l
 function Art({ k, src, box }: { k: number; src: number; box: Box }) {
   return <Image source={src} resizeMode="stretch" fadeDuration={0} style={[at(k, box), { pointerEvents: "none" }]} />;
 }
-function Field({ k, y, lead, shown, onToggle, ...input }: TextInputProps & { k: number; y: number; lead?: React.ReactNode; shown?: boolean; onToggle?: () => void }) {
+// كل حقل: الأيقونة يميناً، ثم النص، ثم زر الإظهار يساراً.
+// المواضع مطلقة كي لا ينعكس ترتيبها أو تتداخل حسب اتجاه التطبيق (RTL/LTR).
+function Field({ k, y, icon, iconSize, shown, onToggle, ltrValue, ...input }: TextInputProps & { k: number; y: number; icon: number; iconSize: number[]; shown?: boolean; onToggle?: () => void; ltrValue?: boolean }) {
   const fontSize = Math.max(11, 31 * k);
+  const [iw, ih] = iconSize;
+  // البريد وكلمة المرور والكود تُكتب من اليسار لليمين، أما النص الإرشادي فعربي
+  const dir: any = { dir: ltrValue && input.value ? "ltr" : "rtl" };
   return (
     <View style={[at(k, [134, y, 758, 104]), styles.field, { borderRadius: 30 * k, borderWidth: Math.max(1.5, 5 * k) }]}>
-      {/* مساحة الأيقونة المرسومة فوق الحقل */}
-      {lead ?? <View style={{ width: 132 * k }} />}
-      <TextInput {...input} underlineColorAndroid="transparent" placeholderTextColor="#9C8468" autoCapitalize="none" autoCorrect={false} textAlign="right" accessibilityLabel={input.accessibilityLabel ?? input.placeholder} style={[styles.input, noOutline, { fontSize, paddingRight: 28 * k }]} />
+      <View style={[styles.slot, { right: 20 * k, width: 90 * k }]}>
+        <Image source={icon} resizeMode="contain" fadeDuration={0} style={{ width: iw * k, height: ih * k }} />
+      </View>
+      <TextInput {...input} {...dir} underlineColorAndroid="transparent" placeholderTextColor="#9C8468" autoCapitalize="none" autoCorrect={false} textAlign="right" accessibilityLabel={input.accessibilityLabel ?? input.placeholder} style={[styles.input, noOutline, { right: 130 * k, left: (onToggle ? 210 : 30) * k, fontSize }]} />
       {onToggle ? (
-        <Pressable onPress={onToggle} hitSlop={8} style={[styles.toggle, { gap: 6 * k, paddingHorizontal: 14 * k, marginRight: 14 * k }]}>
-          <MaterialIcons name={shown ? "visibility-off" : "visibility"} size={44 * k} color="#D98E04" />
-          <Text style={[styles.brown, { fontSize: fontSize * 0.95 }]}>{shown ? "إخفاء" : "إظهار"}</Text>
-        </Pressable>
+        <View style={[styles.slot, { left: 16 * k, width: 180 * k }]}>
+          <Pressable onPress={onToggle} hitSlop={8} accessibilityRole="button" accessibilityLabel={shown ? "إخفاء كلمة المرور" : "إظهار كلمة المرور"} style={[styles.toggle, { gap: 6 * k, paddingHorizontal: 12 * k }]}>
+            <MaterialIcons name={shown ? "visibility-off" : "visibility"} size={40 * k} color="#D98E04" />
+            <Text style={[styles.brown, { fontSize: fontSize * 0.9 }]}>{shown ? "إخفاء" : "إظهار"}</Text>
+          </Pressable>
+        </View>
       ) : null}
     </View>
   );
@@ -76,9 +60,6 @@ function Field({ k, y, lead, shown, onToggle, ...input }: TextInputProps & { k: 
 export default function RegisterScreen() {
   const params = useLocalSearchParams<{ ref?: string }>();
   const [email, setEmail] = useState("");
-  const [phone, setPhone] = useState("");
-  const [countryCode, setCountryCode] = useState("+966");
-  const [showCountryPicker, setShowCountryPicker] = useState(false);
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [referralCode, setReferralCode] = useState("");
@@ -136,7 +117,6 @@ export default function RegisterScreen() {
 
   const handleRegister = async () => {
     setStatus(null);
-    const digits = phone.replace(/\s/g, "");
     if (!email.trim()) {
       fail("يرجى إدخال البريد الإلكتروني");
       return;
@@ -144,12 +124,6 @@ export default function RegisterScreen() {
 
     if (!/^\S+@\S+\.\S+$/.test(email.trim())) {
       fail("صيغة البريد الإلكتروني غير صحيحة");
-      return;
-    }
-
-    // الهاتف اختياري كما في النظام الحالي، ويُفحص إن أُدخل
-    if (digits && (!/^\d{6,14}$/.test(digits) || !COUNTRY_CODES.some((c) => c.code === countryCode))) {
-      fail("رقم الهاتف غير صحيح. أدخل الأرقام دون رمز الدولة");
       return;
     }
 
@@ -186,17 +160,10 @@ export default function RegisterScreen() {
       email: email.trim(),
       password,
       referralCode: referralCode.trim() || undefined,
-      phone: digits ? `${countryCode}${digits}` : undefined,
     });
   };
 
   const small = Math.max(10, 26 * k);
-  const phoneLead = (
-    <Pressable onPress={() => setShowCountryPicker(true)} accessibilityLabel="رمز الدولة" style={[styles.toggle, { marginLeft: 14 * k, paddingHorizontal: 14 * k, gap: 6 * k }]}>
-      <Text style={[styles.brown, { fontSize: Math.max(11, 31 * k) }]}>{COUNTRY_CODES.find((c) => c.code === countryCode)?.flag} {countryCode} ▾</Text>
-    </Pressable>
-  );
-
   return (
     <SafeAreaView style={styles.container}>
       <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === "ios" ? "padding" : undefined}>
@@ -206,25 +173,15 @@ export default function RegisterScreen() {
             <Art k={k} src={ART.panel} box={[71, 397, 886, 1318]} />
             <Art k={k} src={ART.kids} box={[237, 30, 548, 260]} />
             <Art k={k} src={ART.title} box={[149, 0, 718, 413]} />
-            <Art k={k} src={ART.rEmail} box={[502, 439, 392, 74]} />
-            <Art k={k} src={ART.rPhone} box={[502, 631, 392, 74]} />
-            <Art k={k} src={ART.rPass} box={[502, 819, 392, 74]} />
-            <Art k={k} src={ART.rConfirm} box={[502, 1014, 392, 74]} />
-            <Art k={k} src={ART.rRef} box={[502, 1203, 392, 74]} />
-            <View style={[at(k, [503, 632, 390, 68]), styles.center]}>
-              <Text style={[styles.ribbonText, { fontSize: 36 * k }]}>رقم الهاتف</Text>
-            </View>
+            <Art k={k} src={ART.rEmail} box={[502, 465, 392, 74]} />
+            <Art k={k} src={ART.rPass} box={[502, 700, 392, 74]} />
+            <Art k={k} src={ART.rConfirm} box={[502, 935, 392, 74]} />
+            <Art k={k} src={ART.rRef} box={[502, 1170, 392, 74]} />
 
-            <Field k={k} y={508} placeholder="أدخل البريد الإلكتروني" value={email} onChangeText={setEmail} keyboardType="email-address" />
-            <Field k={k} y={696} placeholder="رقم الهاتف (اختياري)" value={phone} onChangeText={setPhone} keyboardType="phone-pad" lead={phoneLead} />
-            <Field k={k} y={884} placeholder="أدخل كلمة المرور" value={password} onChangeText={setPassword} secureTextEntry={!showPassword} shown={showPassword} onToggle={() => setShowPassword(!showPassword)} />
-            <Field k={k} y={1081} placeholder="أعد إدخال كلمة المرور" value={confirmPassword} onChangeText={setConfirmPassword} secureTextEntry={!showConfirmPassword} shown={showConfirmPassword} onToggle={() => setShowConfirmPassword(!showConfirmPassword)} />
-            <Field k={k} y={1269} placeholder="اختياري" accessibilityLabel="كود الإحالة" value={referralCode} onChangeText={setReferralCode} />
-
-            <Art k={k} src={ART.mail} box={[156, 517, 100, 77]} />
-            <Art k={k} src={ART.lock} box={[154, 865, 105, 120]} />
-            <Art k={k} src={ART.shield} box={[149, 1062, 112, 125]} />
-            <Art k={k} src={ART.gift} box={[147, 1249, 120, 116]} />
+            <Field k={k} y={534} icon={ART.mail} iconSize={[82, 63]} ltrValue placeholder="أدخل البريد الإلكتروني" value={email} onChangeText={setEmail} keyboardType="email-address" />
+            <Field k={k} y={769} icon={ART.lock} iconSize={[66, 76]} ltrValue placeholder="أدخل كلمة المرور" value={password} onChangeText={setPassword} secureTextEntry={!showPassword} shown={showPassword} onToggle={() => setShowPassword(!showPassword)} />
+            <Field k={k} y={1004} icon={ART.shield} iconSize={[68, 76]} ltrValue placeholder="أعد إدخال كلمة المرور" value={confirmPassword} onChangeText={setConfirmPassword} secureTextEntry={!showConfirmPassword} shown={showConfirmPassword} onToggle={() => setShowConfirmPassword(!showConfirmPassword)} />
+            <Field k={k} y={1239} icon={ART.gift} iconSize={[78, 76]} ltrValue placeholder="كود الإحالة (اختياري)" accessibilityLabel="كود الإحالة" value={referralCode} onChangeText={setReferralCode} />
 
             <View accessibilityLiveRegion="polite" style={[at(k, [134, 1378, 758, 70]), styles.center]}>
               <Text numberOfLines={2} adjustsFontSizeToFit style={{ textAlign: "center", fontWeight: "800", fontSize: status ? small : small * 0.85, color: !status ? "#8A6A45" : status.ok ? "#1E7B16" : "#B3261E" }}>
@@ -251,19 +208,6 @@ export default function RegisterScreen() {
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
-
-      <Modal visible={showCountryPicker} transparent animationType="fade" onRequestClose={() => setShowCountryPicker(false)}>
-        <Pressable style={styles.backdrop} onPress={() => setShowCountryPicker(false)}>
-          <ScrollView style={styles.list}>
-            {COUNTRY_CODES.map((c) => (
-              <Pressable key={c.name} onPress={() => { setCountryCode(c.code); setShowCountryPicker(false); }} style={[styles.option, c.code === countryCode && { backgroundColor: "#F6DFAE" }]}>
-                <Text style={styles.code}>{c.code}</Text>
-                <Text style={styles.code}>{c.name} {c.flag}</Text>
-              </Pressable>
-            ))}
-          </ScrollView>
-        </Pressable>
-      </Modal>
     </SafeAreaView>
   );
 }
@@ -272,17 +216,13 @@ const styles = StyleSheet.create({
   flex: { flex: 1 },
   container: { flex: 1, backgroundColor: "#5FA52E" },
   scroll: { flexGrow: 1, alignItems: "center" },
-  field: { flexDirection: "row", alignItems: "center", backgroundColor: "#FCF1DC", borderColor: "#EBC17E" },
-  input: { flex: 1, minWidth: 0, height: "100%", color: "#5A3A12", fontWeight: "700", paddingVertical: 0 },
+  field: { backgroundColor: "#FCF1DC", borderColor: "#EBC17E" },
+  slot: { position: "absolute", top: 0, bottom: 0, alignItems: "center", justifyContent: "center" },
+  input: { position: "absolute", top: 0, bottom: 0, minWidth: 0, color: "#5A3A12", fontWeight: "700", paddingVertical: 0, paddingHorizontal: 0 },
   toggle: { flexDirection: "row", alignItems: "center", backgroundColor: "#F8E5BD", borderRadius: 99, paddingVertical: 3 },
   brown: { color: "#7A4A0E", fontWeight: "900" },
-  ribbonText: { color: "#FFF6E2", fontWeight: "900" },
-  code: { color: "#5A3A12", fontWeight: "800" },
   center: { alignItems: "center", justifyContent: "center" },
   link: { flexDirection: "row", alignItems: "center", justifyContent: "center" },
   line: { height: 2, borderRadius: 2, backgroundColor: "#8A5A24" },
   pressed: { opacity: 0.75 },
-  backdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.45)", justifyContent: "center", alignItems: "center", padding: 30 },
-  list: { flexGrow: 0, maxHeight: "80%", width: 260, backgroundColor: "#FFF6E2", borderRadius: 18 },
-  option: { flexDirection: "row", justifyContent: "space-between", padding: 13 },
 });
