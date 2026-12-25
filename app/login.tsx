@@ -4,7 +4,6 @@ import { router } from "expo-router";
 import { trpc } from "@/lib/trpc";
 import * as Auth from "@/lib/_core/auth";
 import { confirmAsync } from "@/lib/_core/native-alert";
-import { isIdentityVerified } from "@/lib/identity-verification";
 
 const COUNTRY_CODES = [
   { code: "+966", flag: "🇸🇦", name: "السعودية" },
@@ -76,11 +75,10 @@ export default function LoginScreen() {
       await Auth.setSessionToken(data.token);
       await Auth.setUserInfo(data.user as any);
 
-      const verified = await isIdentityVerified(data.user.id);
       setStatus({ ok: true, text: "تم تسجيل الدخول بنجاح" });
       await new Promise((r) => setTimeout(r, 700));
       setLoading(false);
-      router.replace(verified ? "/(tabs)" : "/verify-identity");
+      router.replace("/(tabs)");
     },
     onError: async (err) => {
       setLoading(false);
