@@ -2871,6 +2871,30 @@ const FEED_GRACE_MS = 30 * 60 * 1000;
 const CROP_GROW_MS = 10 * 60 * 60 * 1000;
 /** كمية المحصول عند الحصاد */
 const CROP_HARVEST_YIELD = 3;
+/** مدة نمو كل محصول (حقيقية، تستمر والمستخدم غائب) */
+export const CROP_GROW_MS_BY_TYPE: Record<string, number> = {
+  lettuce: 3 * 60 * 60 * 1000,
+  tomato: 5 * 60 * 60 * 1000,
+  wheat: 6 * 60 * 60 * 1000,
+  potato: 8 * 60 * 60 * 1000,
+  corn: 10 * 60 * 60 * 1000,
+};
+/** مواقع الأراضي على الخريطة الكبيرة (إحداثيات العالم) — مركز كل قطعة تربة */
+export const PLOT_LAYOUT: ReadonlyArray<readonly [number, number]> = [
+  [2511, 1315], [2700, 1415], [2962, 1100], [3440, 1250], [3680, 1250],
+  [4030, 1120], [3670, 955], [3600, 470], [3070, 300], [2400, 470],
+  [2680, 470], [1900, 300], [2130, 260], [2560, 140],
+];
+/** ترتيب المحاصيل الممنوحة في الأراضي الأولى لكل حساب جديد */
+const STARTER_CROPS = ["wheat", "corn", "tomato", "potato", "lettuce"] as const;
+/** مرحلة النمو 0..4 حسب نسبة التقدم */
+export function cropStageFor(progress: number): number {
+  if (progress >= 1) return 4;
+  if (progress < 0.1) return 0;
+  if (progress < 0.35) return 1;
+  if (progress < 0.65) return 2;
+  return 3;
+}
 /** كمية الطعام المستهلكة لإطعام حيوان واحد */
 const FEED_COST = 1;
 export const CROP_TYPES = ["wheat", "corn", "tomato", "potato", "lettuce"] as const;
@@ -2948,6 +2972,9 @@ const FARM_DDL: string[] = [
   `CREATE INDEX IF NOT EXISTS farm_crop_stock_user_idx ON farm_crop_stock ("userId")`,
   `CREATE TABLE IF NOT EXISTS farm_crop_fields (id SERIAL PRIMARY KEY, "userId" INTEGER NOT NULL, "cropType" VARCHAR(32) NOT NULL, "plantedAt" TIMESTAMP, "readyAt" TIMESTAMP, UNIQUE ("userId", "cropType"))`,
   `CREATE INDEX IF NOT EXISTS farm_crop_fields_user_idx ON farm_crop_fields ("userId")`,
+  // أراضٍ مستقلة على الخريطة: لكل قطعة موقع ومحصول ووقت زراعة ونضج ومرحلة
+  `CREATE TABLE IF NOT EXISTS farm_plots (id SERIAL PRIMARY KEY, "userId" INTEGER NOT NULL, "plotIndex" INTEGER NOT NULL, x INTEGER NOT NULL, y INTEGER NOT NULL, "cropType" VARCHAR(32), "plantedAt" TIMESTAMP, "readyAt" TIMESTAMP, stage INTEGER NOT NULL DEFAULT 0, state VARCHAR(12) NOT NULL DEFAULT 'empty', UNIQUE ("userId", "plotIndex"))`,
+  `CREATE INDEX IF NOT EXISTS farm_plots_user_idx ON farm_plots ("userId")`,
   // علاج بالإحالة: صديق مدعو اشترى أول حيوان → يُعالج مرضى المدعو (مرة واحدة لكل صديق)
   `CREATE TABLE IF NOT EXISTS farm_cure_grants ("userId" INTEGER NOT NULL, "sourceUserId" INTEGER NOT NULL, "createdAt" TIMESTAMP NOT NULL DEFAULT NOW(), PRIMARY KEY ("userId", "sourceUserId"))`,
   `INSERT INTO farm_animal_catalog ("animalKey", "animalType", tier, "displayName", "productType", "productName", price, "dailyRate") VALUES
@@ -3000,6 +3027,68 @@ async function ensureUserCropRows(tx: any, userId: number) {
   }
 }
 
+
+function rowsOf(r: any): any[] { return Array.isArray(r) ? r : (r?.rows ?? []); }
+
+/** ينشئ أراضي المستخدم عند أول دخول: ينقل زراعاته القديمة أو يمنحه محاصيل ناضجة (مرة واحدة فقط) */
+async function ensureUserPlots(tx: any, userId: number) {
+  const existing = rowsOf(await tx.execute(sql`SELECT 1 FROM farm_plots WHERE "userId" = ${userId} LIMIT 1`));
+  if (existing.length) return;
+  // قفل استشاري لمنع إنشاء مزدوج عند طلبين متزامنين
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(${userId}::bigint + 7700000000)`);
+  const again = rowsOf(await tx.execute(sql`SELECT 1 FROM farm_plots WHERE "userId" = ${userId} LIMIT 1`));
+  if (again.length) return;
+  for (let i = 0; i < PLOT_LAYOUT.length; i++) {
+    await tx.execute(sql`INSERT INTO farm_plots ("userId", "plotIndex", x, y) VALUES (${userId}, ${i}, ${PLOT_LAYOUT[i][0]}, ${PLOT_LAYOUT[i][1]}) ON CONFLICT ("userId", "plotIndex") DO NOTHING`);
+  }
+  const now = new Date();
+  const old = rowsOf(await tx.execute(sql`SELECT "cropType", "plantedAt", "readyAt" FROM farm_crop_fields WHERE "userId" = ${userId} AND "plantedAt" IS NOT NULL AND "readyAt" IS NOT NULL`));
+  const stock = rowsOf(await tx.execute(sql`SELECT COALESCE(SUM(quantity),0)::int AS q FROM farm_crop_stock WHERE "userId" = ${userId}`));
+  if (old.length) {
+    // انقل الزراعات الجارية إلى الأراضي الجديدة بنفس أوقاتها
+    let i = 0;
+    for (const f of old) {
+      await tx.execute(sql`UPDATE farm_plots SET "cropType" = ${f.cropType}, "plantedAt" = ${f.plantedAt}, "readyAt" = ${f.readyAt}, state = 'growing' WHERE "userId" = ${userId} AND "plotIndex" = ${i}`);
+      i++;
+    }
+    return;
+  }
+  const hadActivity = Number(stock[0]?.q ?? 0) > 0;
+  if (hadActivity) return; // حساب قديم له نشاط: لا منحة ابتدائية
+  // حساب جديد: 5 محاصيل ناضجة جاهزة للحصاد، مرة واحدة
+  for (let i = 0; i < STARTER_CROPS.length; i++) {
+    const c = STARTER_CROPS[i];
+    const planted = new Date(now.getTime() - CROP_GROW_MS_BY_TYPE[c]);
+    await tx.execute(sql`UPDATE farm_plots SET "cropType" = ${c}, "plantedAt" = ${planted}, "readyAt" = ${now}, stage = 4, state = 'ready' WHERE "userId" = ${userId} AND "plotIndex" = ${i}`);
+  }
+}
+
+/** يحسب مرحلة كل أرض ويحفظ التغييرات (النمو يستمر مع الوقت الحقيقي) */
+async function syncUserPlots(tx: any, userId: number, now: Date) {
+  const rows = rowsOf(await tx.execute(sql`SELECT * FROM farm_plots WHERE "userId" = ${userId} ORDER BY "plotIndex"`));
+  const out: any[] = [];
+  for (const r of rows) {
+    let stage = 0, state = "empty", progress = 0;
+    if (r.cropType && r.plantedAt && r.readyAt) {
+      const a = new Date(r.plantedAt).getTime(), b = new Date(r.readyAt).getTime();
+      progress = b > a ? Math.min(1, Math.max(0, (now.getTime() - a) / (b - a))) : 1;
+      stage = cropStageFor(progress);
+      state = progress >= 1 ? "ready" : "growing";
+    }
+    if (stage !== r.stage || state !== r.state) {
+      await tx.execute(sql`UPDATE farm_plots SET stage = ${stage}, state = ${state} WHERE id = ${r.id}`);
+    }
+    out.push({
+      id: r.id, plotIndex: r.plotIndex, x: r.x, y: r.y,
+      cropType: r.cropType ?? null, cropName: r.cropType ? (CROP_NAMES[r.cropType] ?? r.cropType) : null,
+      plantedAt: r.plantedAt ? new Date(r.plantedAt).toISOString() : null,
+      readyAt: r.readyAt ? new Date(r.readyAt).toISOString() : null,
+      stage, state, progress,
+    });
+  }
+  return out;
+}
+
 export async function getFarmState(userId: number) {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
@@ -3007,6 +3096,7 @@ export async function getFarmState(userId: number) {
   const now = new Date();
   await db.transaction(async (tx) => {
     await ensureUserCropRows(tx, userId);
+    await ensureUserPlots(tx, userId);
     const owned = await tx.select().from(farmAnimals).where(and(eq(farmAnimals.userId, userId), eq(farmAnimals.active, true)));
     for (const animal of owned) {
       const lastFed = animal.lastFedAt ? new Date(animal.lastFedAt).getTime() : 0;
@@ -3026,6 +3116,7 @@ export async function getFarmState(userId: number) {
       await tx.insert(farmProductions).values({ userId, animalId: animal.id, productType: animal.productType, productName: animal.productName, amount, producedAt: now }).onConflictDoNothing();
     }
   });
+  const plotsView = await db.transaction((tx) => syncUserPlots(tx, userId, now));
   const [catalog, animals, productions, balances, cropStock, cropFields] = await Promise.all([
     getFarmCatalog(),
     db.select().from(farmAnimals).where(and(eq(farmAnimals.userId, userId), eq(farmAnimals.active, true))).orderBy(desc(farmAnimals.purchasedAt)),
@@ -3080,7 +3171,7 @@ export async function getFarmState(userId: number) {
     productions,
     wallet: balances.find((b) => b.currency === FARM_CURRENCY)?.amount ?? "0",
     usdt: balances.find((b) => b.currency === "USDT")?.amount ?? "0",
-    crops: { stock: stockView, fields: fieldsView, growMs: CROP_GROW_MS, feedMs: FEED_CYCLE_MS, graceMs: FEED_GRACE_MS, feedCost: FEED_COST, harvestYield: CROP_HARVEST_YIELD },
+    crops: { stock: stockView, fields: fieldsView, plots: plotsView, growMsByType: CROP_GROW_MS_BY_TYPE, growMs: CROP_GROW_MS, feedMs: FEED_CYCLE_MS, graceMs: FEED_GRACE_MS, feedCost: FEED_COST, harvestYield: CROP_HARVEST_YIELD },
     now: now.toISOString(),
   };
 }
@@ -3143,52 +3234,64 @@ export async function buyFarmAnimal(userId: number, catalogId: number) {
   });
 }
 
-/** زراعة محصول في حقل فارغ — يصبح جاهزاً بعد 10 ساعات */
-export async function plantCrop(userId: number, cropType: string) {
+/** زراعة محصول في أرض فارغة محددة — تبدأ المحصول فوراً وينمو بالوقت الحقيقي */
+export async function plantInPlot(userId: number, plotId: number, cropType: string) {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
   if (!CROP_TYPES.includes(cropType as CropType)) throw new TRPCError({ code: "BAD_REQUEST", message: "نوع المحصول غير معروف" });
   await ensureFarmSchema(db);
   await ensureMissionSchema(db);
   return db.transaction(async (tx) => {
-    await ensureUserCropRows(tx, userId);
-    const field = (await tx.select().from(farmCropFields).where(and(eq(farmCropFields.userId, userId), eq(farmCropFields.cropType, cropType))).limit(1))[0];
-    if (!field) throw new TRPCError({ code: "BAD_REQUEST", message: "الحقل غير موجود" });
+    await ensureUserPlots(tx, userId);
+    const plot = rowsOf(await tx.execute(sql`SELECT * FROM farm_plots WHERE id = ${plotId} AND "userId" = ${userId} FOR UPDATE`))[0];
+    if (!plot) throw new TRPCError({ code: "NOT_FOUND", message: "الأرض غير موجودة" });
+    if (plot.cropType) throw new TRPCError({ code: "BAD_REQUEST", message: plot.state === "ready" ? "احصد المحصول أولاً قبل الزراعة من جديد" : "هذه الأرض مزروعة وما زالت تنمو" });
     const now = new Date();
-    if (field.plantedAt && field.readyAt && new Date(field.readyAt).getTime() > now.getTime()) {
-      throw new TRPCError({ code: "BAD_REQUEST", message: "المحصول ما زال ينمو" });
-    }
-    if (field.plantedAt && field.readyAt && new Date(field.readyAt).getTime() <= now.getTime()) {
-      throw new TRPCError({ code: "BAD_REQUEST", message: "احصد المحصول أولاً قبل الزراعة من جديد" });
-    }
-    const readyAt = new Date(now.getTime() + CROP_GROW_MS);
-    await tx.update(farmCropFields).set({ plantedAt: now, readyAt }).where(eq(farmCropFields.id, field.id));
+    const readyAt = new Date(now.getTime() + CROP_GROW_MS_BY_TYPE[cropType]);
+    await tx.execute(sql`UPDATE farm_plots SET "cropType" = ${cropType}, "plantedAt" = ${now}, "readyAt" = ${readyAt}, stage = 0, state = 'growing' WHERE id = ${plotId}`);
     await recordMissionAction(tx, userId, "plant");
-    return { success: true, cropType, cropName: CROP_NAMES[cropType], readyAt: readyAt.toISOString() };
+    return { success: true, plotId, cropType, cropName: CROP_NAMES[cropType], plantedAt: now.toISOString(), readyAt: readyAt.toISOString() };
   });
 }
 
-/** حصاد محصول جاهز → يُضاف إلى مخزون الطعام */
-export async function harvestCrop(userId: number, cropType: string) {
+async function harvestPlotsTx(tx: any, userId: number, plotId: number | null) {
+  await ensureUserCropRows(tx, userId);
+  await ensureUserPlots(tx, userId);
+  const now = new Date();
+  const rows = plotId == null
+    ? rowsOf(await tx.execute(sql`SELECT * FROM farm_plots WHERE "userId" = ${userId} AND "cropType" IS NOT NULL AND "readyAt" <= ${now} ORDER BY "plotIndex" FOR UPDATE`))
+    : rowsOf(await tx.execute(sql`SELECT * FROM farm_plots WHERE id = ${plotId} AND "userId" = ${userId} FOR UPDATE`));
+  if (plotId != null && !rows.length) throw new TRPCError({ code: "NOT_FOUND", message: "الأرض غير موجودة" });
+  const gained: Record<string, number> = {};
+  let count = 0;
+  for (const r of rows) {
+    if (!r.cropType || !r.readyAt || new Date(r.readyAt).getTime() > now.getTime()) {
+      if (plotId != null) throw new TRPCError({ code: "BAD_REQUEST", message: r.cropType ? "المحصول غير جاهز للحصاد بعد" : "لا يوجد محصول في هذه الأرض" });
+      continue;
+    }
+    await tx.execute(sql`UPDATE farm_plots SET "cropType" = NULL, "plantedAt" = NULL, "readyAt" = NULL, stage = 0, state = 'empty' WHERE id = ${r.id}`);
+    await tx.execute(sql`UPDATE farm_crop_stock SET quantity = quantity + ${CROP_HARVEST_YIELD} WHERE "userId" = ${userId} AND "cropType" = ${r.cropType}`);
+    gained[r.cropType] = (gained[r.cropType] ?? 0) + CROP_HARVEST_YIELD;
+    count++;
+  }
+  if (plotId == null && count === 0) throw new TRPCError({ code: "BAD_REQUEST", message: "لا يوجد محصول ناضج للحصاد" });
+  return { success: true, count, gained, total: count * CROP_HARVEST_YIELD };
+}
+
+/** حصاد أرض واحدة ناضجة → المحصول يذهب إلى المخزن وتفرغ الأرض */
+export async function harvestPlot(userId: number, plotId: number) {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
-  if (!CROP_TYPES.includes(cropType as CropType)) throw new TRPCError({ code: "BAD_REQUEST", message: "نوع المحصول غير معروف" });
   await ensureFarmSchema(db);
-  return db.transaction(async (tx) => {
-    await ensureUserCropRows(tx, userId);
-    const field = (await tx.select().from(farmCropFields).where(and(eq(farmCropFields.userId, userId), eq(farmCropFields.cropType, cropType))).limit(1))[0];
-    if (!field?.readyAt || new Date(field.readyAt).getTime() > Date.now()) {
-      throw new TRPCError({ code: "BAD_REQUEST", message: "المحصول غير جاهز للحصاد بعد" });
-    }
-    await tx.update(farmCropFields).set({ plantedAt: null, readyAt: null }).where(eq(farmCropFields.id, field.id));
-    const stock = (await tx.select().from(farmCropStock).where(and(eq(farmCropStock.userId, userId), eq(farmCropStock.cropType, cropType))).limit(1))[0];
-    if (stock) {
-      await tx.update(farmCropStock).set({ quantity: sql`${farmCropStock.quantity} + ${CROP_HARVEST_YIELD}` }).where(eq(farmCropStock.id, stock.id));
-    } else {
-      await tx.insert(farmCropStock).values({ userId, cropType, quantity: CROP_HARVEST_YIELD });
-    }
-    return { success: true, cropType, cropName: CROP_NAMES[cropType], harvested: CROP_HARVEST_YIELD };
-  });
+  return db.transaction((tx) => harvestPlotsTx(tx, userId, plotId));
+}
+
+/** حصاد كل الأراضي الناضجة فقط */
+export async function harvestAllPlots(userId: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  await ensureFarmSchema(db);
+  return db.transaction((tx) => harvestPlotsTx(tx, userId, null));
 }
 
 /** إطعام حيوان: يخصم محصولاً من المخزن ويحدّث lastFedAt. لا يعالج المرض. */
