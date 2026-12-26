@@ -16,7 +16,7 @@ export default function Root({ children }: { children: React.ReactNode }) {
           name="viewport"
           content="width=device-width, initial-scale=1, shrink-to-fit=no, viewport-fit=cover"
         />
-        <title>CwaAX Wallet</title>
+        <title>مزرعة</title>
 
         {/* Standard PWA manifest — drives the Android "Add to Home
             Screen" name + icon (public/manifest.json). */}
@@ -31,7 +31,7 @@ export default function Root({ children }: { children: React.ReactNode }) {
         <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
         <meta name="apple-mobile-web-app-capable" content="yes" />
         <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-        <meta name="apple-mobile-web-app-title" content="CwaAX" />
+        <meta name="apple-mobile-web-app-title" content="مزرعة" />
 
         <ScrollViewStyleReset />
       </head>
