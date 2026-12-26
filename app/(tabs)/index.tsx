@@ -1,6 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Animated, Easing, Image, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useRouter } from "expo-router";
+import { useIsFocused } from "@react-navigation/native";
+import FarmOrientation from "@/modules/farm-orientation";
+import { RotatePrompt } from "@/components/rotate-prompt";
 import { ScreenContainer } from "@/components/screen-container";
 import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/hooks/use-auth";
@@ -50,7 +53,7 @@ type UIKey = keyof typeof UI;
 const IMG = {
   usdt: require("../../assets/farm/profile/usdt.png"),
   pill: require("../../assets/farm/ui/pill_slice.png"),
-  coin: require("../../assets/farm/ui/coin.png"), cash: require("../../assets/farm/ui/cash.png"), token: require("../../assets/farm/ui/token.png"),
+  coin: require("../../assets/farm/ui/coin.png"), token: require("../../assets/farm/ui/token.png"),
   star: require("../../assets/farm/ui/star.png"),
   plus: require("../../assets/farm/ui/plus.png"), plus2: require("../../assets/farm/ui/plus2.png"), plus3: require("../../assets/farm/ui/plus3.png"),
 };
@@ -58,13 +61,16 @@ const DESIGN_W = 1672, DESIGN_H = 941;
 const INK = "#6B4423";
 
 /** قفل الاتجاه الأفقي على الويب (يتطلب ضغطة من المستخدم + ملء الشاشة في أغلب المتصفحات). */
-async function lockLandscape(withFullscreen: boolean) {
-  if (Platform.OS !== "web" || typeof document === "undefined") return;
+async function lockLandscape(withFullscreen: boolean): Promise<boolean> {
+  if (Platform.OS !== "web" || typeof document === "undefined") return false;
   try {
     const el: any = document.documentElement;
     if (withFullscreen && !document.fullscreenElement && el.requestFullscreen) await el.requestFullscreen();
-    await (screen as any).orientation?.lock?.("landscape");
-  } catch { /* غير مدعوم: تبقى رسالة التدوير */ }
+    const orientation = (screen as any).orientation;
+    if (!orientation?.lock) return false;
+    await orientation.lock("landscape");
+    return true;
+  } catch { return false; /* غير مدعوم: تبقى رسالة التدوير */ }
 }
 
 /** نحل يطير حول الخلية عند شراء خلية نحل. */
@@ -205,7 +211,20 @@ export default function FarmScreen() {
   // مقياس الواجهة: التصميم الأصلي 1672×941
   const portrait = box.w < box.h;
   const u = Math.min(box.h / DESIGN_H, box.w / (portrait ? 1100 : DESIGN_W));
-  const [dismissed, setDismissed] = useState(false);
+  // اختيار اللاعب في نافذة التدوير
+  const [mode, setMode] = useState<"ask" | "landscape" | "portrait">("ask");
+  const [rotateHint, setRotateHint] = useState<string | null>(null);
+  const focused = useIsFocused();
+  // أندرويد: القفل الأفقي وملء الشاشة على شاشة المزرعة فقط، ويُلغى عند فتح صفحة أخرى
+  useEffect(() => {
+    if (mode !== "landscape" || !focused || !FarmOrientation) return;
+    FarmOrientation.enterLandscape().catch(() => {});
+    return () => { FarmOrientation?.exitLandscape().catch(() => {}); };
+  }, [mode, focused]);
+  const startLandscape = async () => {
+    if (FarmOrientation) { setMode("landscape"); return; }
+    if (!(await lockLandscape(true))) setRotateHint("متصفحك لا يدعم التدوير التلقائي، دوّر الجوال يدوياً");
+  };
   useEffect(() => {
     if (Platform.OS !== "web") return;
     lockLandscape(false);
@@ -450,15 +469,7 @@ export default function FarmScreen() {
         </View>
 
         {/* ===== رسالة تدوير الجوال ===== */}
-        {portrait && !dismissed ? (
-          <View style={s.rotate}>
-            <Text style={s.rotateIcon}>📱↻</Text>
-            <Text style={s.rotateTitle}>دوّر جوالك للوضع الأفقي</Text>
-            <Text style={s.rotateSub}>المزرعة مصممة للعب بالعرض</Text>
-            {Platform.OS === "web" ? <Pressable onPress={() => lockLandscape(true)} style={s.buyNow}><Text style={s.collectText}>ابدأ اللعب بالعرض (ملء الشاشة)</Text></Pressable> : null}
-            <Pressable onPress={() => setDismissed(true)} hitSlop={10}><Text style={s.rotateSkip}>المتابعة بالوضع العمودي</Text></Pressable>
-          </View>
-        ) : null}
+        {portrait && mode === "ask" ? <RotatePrompt onStart={startLandscape} onContinue={() => setMode("portrait")} hint={rotateHint} /> : null}
       </View>
 
       {/* ===== نافذة الحظيرة (التصميم الجديد: components/pen-screen.tsx) ===== */}
@@ -492,11 +503,6 @@ export default function FarmScreen() {
 const CREAM = "#F8E3B3", EDGE = "#D9A859", BROWN = "#7A4A1E";
 const s = StyleSheet.create({
   field: { flex: 1, backgroundColor: "#6DB83F", overflow: "hidden" },
-  rotate: { ...StyleSheet.absoluteFillObject, backgroundColor: "rgba(40,28,10,0.92)", alignItems: "center", justifyContent: "center", gap: 12, zIndex: 999999, padding: 24 },
-  rotateIcon: { fontSize: 54, color: "#fff" },
-  rotateTitle: { fontSize: 22, fontWeight: "900", color: "#FFE9B8", textAlign: "center" },
-  rotateSub: { fontSize: 14, color: "#E8D3A4", textAlign: "center" },
-  rotateSkip: { fontSize: 12, color: "#C9B88A", textDecorationLine: "underline", marginTop: 6 },
   errBar: { position: "absolute", top: 120, left: 100, right: 70, backgroundColor: "#FDE8E4", borderColor: "#E5352B", borderWidth: 1.5, borderRadius: 10, padding: 8, zIndex: 99999 },
   errBarText: { color: "#8E1F18", fontSize: 11, fontWeight: "800", textAlign: "right" },
   bubble: { width: 30, height: 30, borderRadius: 15, backgroundColor: "#fff", borderWidth: 2, borderColor: "#F3B63F", alignItems: "center", justifyContent: "center" },
