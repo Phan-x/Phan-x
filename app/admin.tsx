@@ -1248,7 +1248,8 @@ function PasswordPanel({
   );
 }
 
-const CURRENCIES = ["USDT", "TRX", "XRP", "DOGE", "XLM", "BTC"];
+const CURRENCIES = ["COIN", "USDT"];
+const CURRENCY_LABELS: Record<string, string> = { COIN: "COIN — عملات المزرعة", USDT: "USDT — دولار رقمي" };
 
 function BalancePanel({
   onCancel,
@@ -1320,7 +1321,7 @@ function BalancePanel({
             <Text
               style={[styles.currencyChipText, currency === c && styles.currencyChipTextActive]}
             >
-              {c}
+              {CURRENCY_LABELS[c] ?? c}
             </Text>
           </Pressable>
         ))}
