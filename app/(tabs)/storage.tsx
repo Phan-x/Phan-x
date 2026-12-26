@@ -101,8 +101,6 @@ export default function FarmStorage() {
       await Promise.all([utils.farm.state.invalidate(), utils.wallet.balances.invalidate(), utils.wallet.transactions.invalidate()]);
     },
   });
-  const plant = trpc.farm.plantCrop.useMutation({ onSuccess: () => utils.farm.state.invalidate() });
-  const harvest = trpc.farm.harvestCrop.useMutation({ onSuccess: () => utils.farm.state.invalidate() });
   const feed = trpc.farm.feedAnimal.useMutation({ onSuccess: () => utils.farm.state.invalidate() });
 
   const [tab, setTab] = useState<TabKey>("products");
@@ -112,7 +110,6 @@ export default function FarmStorage() {
   const animals: any[] = state.data?.animals ?? [];
   const rows: any[] = state.data?.productions ?? [];
   const cropStock: any[] = state.data?.crops?.stock ?? [];
-  const cropFields: any[] = state.data?.crops?.fields ?? [];
   const wallet = Number(state.data?.wallet ?? 0);
   const usdt = Number(state.data?.usdt ?? (balances.data ?? []).find((b: any) => b.currency === "USDT")?.amount ?? 0);
   const level = 1 + Math.floor(animals.length / 3);
@@ -306,32 +303,7 @@ export default function FarmStorage() {
 
             {tab === "crops" && !loading ? (
               <View style={{ gap: f(16, 10) }}>
-                <Text style={[s.logTitle, { fontSize: f(32, 14) }]}>الحقول (دورة 10 ساعات)</Text>
-                <View style={[s.grid, { gap }]}>
-                  {cropFields.map((field: any) => {
-                    const src = (IMG as any)[field.cropType] ?? IMG.wheat;
-                    const busy = plant.isPending || harvest.isPending;
-                    return (
-                      <View key={field.cropType} style={[s.card, { width: cardW, borderRadius: cf(30, 14), padding: cf(12, 8), gap: cf(6, 3) }]}>
-                        <Text style={[s.cardName, { fontSize: cf(28, 12) }]} numberOfLines={1}>{field.cropName}</Text>
-                        <Image source={src} resizeMode="contain" style={{ width: art * 0.7, height: art * 0.7 }} />
-                        <Text style={[s.cardSub, { fontSize: cf(20, 10) }]}>
-                          {field.status === "ready" ? "جاهز للحصاد!" : field.status === "growing" ? `ينمو…` : "حقل فارغ"}
-                        </Text>
-                        {field.status === "empty" ? (
-                          <Pressable disabled={busy} onPress={() => plant.mutate({ cropType: field.cropType })} style={[s.sellBtn, { borderRadius: cf(16, 8), paddingVertical: cf(10, 6), opacity: busy ? 0.6 : 1 }]}>
-                            <Text style={[s.sellBtnText, { fontSize: cf(24, 11) }]}>زراعة</Text>
-                          </Pressable>
-                        ) : null}
-                        {field.status === "ready" ? (
-                          <Pressable disabled={busy} onPress={() => harvest.mutate({ cropType: field.cropType })} style={[s.sellBtn, { borderRadius: cf(16, 8), paddingVertical: cf(10, 6), backgroundColor: "#E58A2F", borderColor: "#B4641A", opacity: busy ? 0.6 : 1 }]}>
-                            <Text style={[s.sellBtnText, { fontSize: cf(24, 11) }]}>حصاد (+{state.data?.crops?.harvestYield ?? 3})</Text>
-                          </Pressable>
-                        ) : null}
-                      </View>
-                    );
-                  })}
-                </View>
+                <Text style={[s.cardSub, { fontSize: f(22, 11), textAlign: "right" }]}>الزراعة والحصاد من الخريطة: زر «بذور» ثم اضغط أرضاً فارغة، وزر «حصاد» ينقل المحاصيل الناضجة إلى هنا.</Text>
                 <Text style={[s.logTitle, { fontSize: f(32, 14) }]}>مخزون الطعام (لإطعام الحيوانات)</Text>
                 <View style={[s.grid, { gap }]}>
                   {cropStock.map((c: any) => {
@@ -371,7 +343,7 @@ export default function FarmStorage() {
                     {a.isSick ? (
                       <Text style={{ color: "#C62828", fontWeight: "800", fontSize: f(22, 11) }}>مريض — ادعُ صديقاً</Text>
                     ) : (
-                      cropStock.filter((c: any) => c.quantity > 0).slice(0, 3).map((c: any) => (
+                      cropStock.filter((c: any) => c.quantity > 0).map((c: any) => (
                         <Pressable
                           key={c.cropType}
                           disabled={feed.isPending}
@@ -383,7 +355,7 @@ export default function FarmStorage() {
                       ))
                     )}
                     {!a.isSick && cropStock.every((c: any) => c.quantity <= 0) ? (
-                      <Text style={{ color: "#8A7A58", fontSize: f(20, 10) }}>لا طعام — ازرع واحصد</Text>
+                      <Text style={{ color: "#8A7A58", fontSize: f(20, 10) }}>لا طعام — احصد من الأراضي</Text>
                     ) : null}
                   </View>
                   );
