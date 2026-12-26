@@ -3083,7 +3083,7 @@ async function ensureUserPlots(tx: any, userId: number) {
   for (let i = 0; i < STARTER_CROPS.length; i++) {
     const c = STARTER_CROPS[i];
     const planted = new Date(now.getTime() - CROP_GROW_MS_BY_TYPE[c]);
-    await tx.execute(sql`UPDATE farm_plots SET "cropType" = ${c}, "plantedAt" = ${planted}, "readyAt" = ${now}, stage = 4, state = 'ready' WHERE "userId" = ${userId} AND "plotIndex" = ${i}`);
+    await tx.execute(sql`UPDATE farm_plots SET "cropType" = ${c}, "plantedAt" = ${planted.toISOString()}, "readyAt" = ${now.toISOString()}, stage = 4, state = 'ready' WHERE "userId" = ${userId} AND "plotIndex" = ${i}`);
   }
 }
 
@@ -3272,7 +3272,7 @@ export async function plantInPlot(userId: number, plotId: number, cropType: stri
     if (plot.cropType) throw new TRPCError({ code: "BAD_REQUEST", message: plot.state === "ready" ? "احصد المحصول أولاً قبل الزراعة من جديد" : "هذه الأرض مزروعة وما زالت تنمو" });
     const now = new Date();
     const readyAt = new Date(now.getTime() + CROP_GROW_MS_BY_TYPE[cropType]);
-    await tx.execute(sql`UPDATE farm_plots SET "cropType" = ${cropType}, "plantedAt" = ${now}, "readyAt" = ${readyAt}, stage = 0, state = 'growing' WHERE id = ${plotId}`);
+    await tx.execute(sql`UPDATE farm_plots SET "cropType" = ${cropType}, "plantedAt" = ${now.toISOString()}, "readyAt" = ${readyAt.toISOString()}, stage = 0, state = 'growing' WHERE id = ${plotId}`);
     await recordMissionAction(tx, userId, "plant");
     return { success: true, plotId, cropType, cropName: CROP_NAMES[cropType], plantedAt: now.toISOString(), readyAt: readyAt.toISOString() };
   });
@@ -3283,7 +3283,7 @@ async function harvestPlotsTx(tx: any, userId: number, plotId: number | null) {
   await ensureUserPlots(tx, userId);
   const now = new Date();
   const rows = plotId == null
-    ? rowsOf(await tx.execute(sql`SELECT * FROM farm_plots WHERE "userId" = ${userId} AND "cropType" IS NOT NULL AND "readyAt" <= ${now} ORDER BY "plotIndex" FOR UPDATE`))
+    ? rowsOf(await tx.execute(sql`SELECT * FROM farm_plots WHERE "userId" = ${userId} AND "cropType" IS NOT NULL AND "readyAt" <= ${now.toISOString()} ORDER BY "plotIndex" FOR UPDATE`))
     : rowsOf(await tx.execute(sql`SELECT * FROM farm_plots WHERE id = ${plotId} AND "userId" = ${userId} FOR UPDATE`));
   if (plotId != null && !rows.length) throw new TRPCError({ code: "NOT_FOUND", message: "الأرض غير موجودة" });
   const gained: Record<string, number> = {};
