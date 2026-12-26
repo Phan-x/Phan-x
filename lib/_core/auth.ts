@@ -1,5 +1,5 @@
 import * as SecureStore from "expo-secure-store";
-import { Platform } from "react-native";
+import { DeviceEventEmitter, Platform } from "react-native";
 import { SESSION_TOKEN_KEY, USER_INFO_KEY } from "@/constants/oauth";
 
 export type User = {
@@ -87,6 +87,7 @@ export async function setSessionToken(token: string): Promise<void> {
       window.dispatchEvent(new Event("cwaax-auth-changed"));
     } else {
       await SecureStore.setItemAsync(SESSION_TOKEN_KEY, token);
+      DeviceEventEmitter.emit("cwaax-auth-changed");
     }
   } catch (error) {
     console.error("[Auth] Failed to set session token:", error);
@@ -114,6 +115,7 @@ export async function removeSessionToken(): Promise<void> {
       window.dispatchEvent(new Event("cwaax-auth-changed"));
     } else {
       await SecureStore.deleteItemAsync(SESSION_TOKEN_KEY);
+      DeviceEventEmitter.emit("cwaax-auth-changed");
     }
   } catch (error) {
     console.error("[Auth] Failed to remove session token:", error);
