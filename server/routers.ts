@@ -157,15 +157,18 @@ export const appRouter = router({
     sell: protectedProcedure
       .input(z.object({ productType: z.string().min(1).max(48), quantity: z.number().int().positive().max(1000) }))
       .mutation(({ ctx, input }) => db.sellFarmProducts(ctx.user.id, input.productType, input.quantity)),
-    /** زراعة محصول (دورة نمو 10 ساعات) */
-    plantCrop: protectedProcedure
-      .input(z.object({ cropType: z.enum(["wheat", "corn", "tomato", "potato", "lettuce"]) }))
-      .mutation(({ ctx, input }) => db.plantCrop(ctx.user.id, input.cropType)),
-    /** حصاد محصول جاهز → مخزون الطعام */
-    harvestCrop: protectedProcedure
-      .input(z.object({ cropType: z.enum(["wheat", "corn", "tomato", "potato", "lettuce"]) }))
-      .mutation(({ ctx, input }) => db.harvestCrop(ctx.user.id, input.cropType)),
-    /** إطعام حيوان من مخزون المحاصيل (لا يعالج المرض) */
+    /** زراعة في أرض محددة / حصاد أرض / حصاد كل الناضج */
+    plant: protectedProcedure
+      .input(z.object({ plotId: z.number().int().positive(), cropType: z.enum(["wheat", "corn", "tomato", "potato", "lettuce"]) }))
+      .mutation(({ ctx, input }) => db.plantInPlot(ctx.user.id, input.plotId, input.cropType)),
+
+    harvest: protectedProcedure
+      .input(z.object({ plotId: z.number().int().positive() }))
+      .mutation(({ ctx, input }) => db.harvestPlot(ctx.user.id, input.plotId)),
+
+    harvestAll: protectedProcedure
+      .mutation(({ ctx }) => db.harvestAllPlots(ctx.user.id)),
+
     feedAnimal: protectedProcedure
       .input(z.object({ animalId: z.number().int().positive(), cropType: z.enum(["wheat", "corn", "tomato", "potato", "lettuce"]) }))
       .mutation(({ ctx, input }) => db.feedFarmAnimal(ctx.user.id, input.animalId, input.cropType)),
