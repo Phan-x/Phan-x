@@ -601,7 +601,7 @@ export async function listUsers(
   const balances = await db
     .select()
     .from(walletBalances)
-    .where(inArray(walletBalances.userId, ids));
+    .where(and(inArray(walletBalances.userId, ids), inArray(walletBalances.currency, [...ALLOWED_CURRENCIES])));
 
   const balanceMap = new Map<number, { currency: string; amount: string }[]>();
   for (const b of balances) {
@@ -642,7 +642,7 @@ export async function getAdminUserDetail(userId: number) {
     db
       .select()
       .from(walletBalances)
-      .where(eq(walletBalances.userId, userId)),
+      .where(and(eq(walletBalances.userId, userId), inArray(walletBalances.currency, [...ALLOWED_CURRENCIES]))),
     db
       .select()
       .from(transactions)
@@ -907,6 +907,9 @@ export async function getUserWithdrawalLockState(userId: number): Promise<{ acti
    ADMIN: BALANCE ADJUSTMENT
 ========================= */
 
+/** العملتان الوحيدتان في النظام: عملات المزرعة والدولار الرقمي */
+export const ALLOWED_CURRENCIES = ["COIN", "USDT"] as const;
+
 export async function adminAdjustBalance(params: {
   userId: number;
   currency: string;
@@ -922,6 +925,9 @@ export async function adminAdjustBalance(params: {
   }
 
   const currency = params.currency.toUpperCase();
+  if (!(ALLOWED_CURRENCIES as readonly string[]).includes(currency)) {
+    throw new Error("العملة غير مدعومة. المتاح: COIN أو USDT فقط");
+  }
 
   return db.transaction(async (tx) => {
     const balance = (
@@ -1557,9 +1563,9 @@ export async function getWalletBalances(
     .select()
     .from(walletBalances)
     .where(
-      eq(
-        walletBalances.userId,
-        userId,
+      and(
+        eq(walletBalances.userId, userId),
+        inArray(walletBalances.currency, [...ALLOWED_CURRENCIES]),
       ),
     )
     .orderBy(
