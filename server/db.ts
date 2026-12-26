@@ -2881,9 +2881,7 @@ export const CROP_GROW_MS_BY_TYPE: Record<string, number> = {
 };
 /** مواقع الأراضي على الخريطة الكبيرة (إحداثيات العالم) — مركز كل قطعة تربة */
 export const PLOT_LAYOUT: ReadonlyArray<readonly [number, number]> = [
-  [2511, 1315], [2700, 1415], [2962, 1100], [3440, 1250], [3680, 1250],
-  [4030, 1120], [3670, 955], [3600, 470], [3070, 300], [2400, 470],
-  [2680, 470], [1900, 300], [2130, 260], [2560, 140],
+  [2600, 1340], [3080, 1060], [3560, 1245], [2535, 470], [3200, 300],
 ];
 /** ترتيب المحاصيل الممنوحة في الأراضي الأولى لكل حساب جديد */
 const STARTER_CROPS = ["wheat", "corn", "tomato", "potato", "lettuce"] as const;
@@ -3003,6 +3001,26 @@ async function ensureFarmSchema(db: any) {
         const r: any = await tx.execute(sql`INSERT INTO app_settings (key, value) VALUES ('farm_coin_scale_v1', 'done') ON CONFLICT (key) DO NOTHING RETURNING key`);
         const rows = Array.isArray(r) ? r : (r?.rows ?? []);
         if (rows.length > 0) await tx.execute(sql`UPDATE farm_animal_catalog SET price = price * 100, "updatedAt" = NOW()`);
+      });
+      // تقليص الأراضي إلى 5 قطع فقط (مرة واحدة): تُنقل المحاصيل من الأراضي الزائدة إلى أراضٍ فارغة ثم تُحذف الزائدة
+      await db.transaction(async (tx: any) => {
+        const r: any = await tx.execute(sql`INSERT INTO app_settings (key, value) VALUES ('farm_plots_five_v1', 'done') ON CONFLICT (key) DO NOTHING RETURNING key`);
+        if (rowsOf(r).length === 0) return;
+        const users = rowsOf(await tx.execute(sql`SELECT DISTINCT "userId" FROM farm_plots WHERE "plotIndex" >= ${PLOT_LAYOUT.length}`));
+        for (const u of users) {
+          const uid = u.userId;
+          const extras = rowsOf(await tx.execute(sql`SELECT * FROM farm_plots WHERE "userId" = ${uid} AND "plotIndex" >= ${PLOT_LAYOUT.length} AND "cropType" IS NOT NULL ORDER BY "plotIndex"`));
+          const free = rowsOf(await tx.execute(sql`SELECT id FROM farm_plots WHERE "userId" = ${uid} AND "plotIndex" < ${PLOT_LAYOUT.length} AND "cropType" IS NULL ORDER BY "plotIndex"`));
+          for (const e of extras) {
+            const dest = free.shift();
+            if (!dest) break;
+            await tx.execute(sql`UPDATE farm_plots SET "cropType" = ${e.cropType}, "plantedAt" = ${e.plantedAt}, "readyAt" = ${e.readyAt}, stage = ${e.stage}, state = ${e.state} WHERE id = ${dest.id}`);
+          }
+          await tx.execute(sql`DELETE FROM farm_plots WHERE "userId" = ${uid} AND "plotIndex" >= ${PLOT_LAYOUT.length}`);
+        }
+        for (let i = 0; i < PLOT_LAYOUT.length; i++) {
+          await tx.execute(sql`UPDATE farm_plots SET x = ${PLOT_LAYOUT[i][0]}, y = ${PLOT_LAYOUT[i][1]} WHERE "plotIndex" = ${i}`);
+        }
       });
     })().catch((e) => { farmSchemaPromise = null; throw e; });
   }
