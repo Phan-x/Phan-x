@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Animated, Easing, Image, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useRouter } from "expo-router";
 import { useIsFocused } from "@react-navigation/native";
@@ -11,7 +11,7 @@ import { WalkingAnimal } from "@/components/walking-animal";
 import { AnimalArt, CoinIcon, ProductArt, WORLD } from "@/components/farm-art";
 import { PenScreen } from "@/components/pen-screen";
 import { WorldCamera, type CameraHandle } from "@/components/world-camera";
-import { PlotsLayer, plotProgress, CROP_KEYS, CROP_AR, CROP_ICON, ICON_SEEDS, ICON_SICKLE, fmtLeft, type CropKey, type PlotData } from "@/components/farm-plots";
+import { PlotsLayer, ToolBtn, SeedPicker, PlotPanel, plotProgress, CROP_KEYS, CROP_AR, CROP_ICON, ICON_SEEDS, ICON_SICKLE, fmtLeft, type CropKey, type PlotData } from "@/components/farm-plots";
 import { HOME, TILE_H, TILE_W, WORLD_CATS, WORLD_H, WORLD_PREVIEW, WORLD_TILES, WORLD_W } from "@/constants/farm-world";
 
 type Cat = "chicken" | "sheep" | "goat" | "cow" | "pig" | "bee";
@@ -268,28 +268,39 @@ export default function FarmScreen() {
   const harvestAllMut = trpc.farm.harvestAll.useMutation();
   const readyCount = useMemo(() => plots.filter((p) => plotProgress(p, now).ready).length, [plots, now]);
   const refreshFarm = () => Promise.all([utils.farm.state.invalidate(), utils.farm.missions.invalidate()]);
-  const onPlotPress = async (p: PlotData) => {
+  const [selPlotId, setSelPlotId] = useState<number | null>(null);
+  const doPlant = async (plotId: number, crop: CropKey) => {
+    if (busyPlots.current.has(plotId)) return;
+    busyPlots.current.add(plotId);
+    try {
+      await plantMut.mutateAsync({ plotId, cropType: crop });
+      setToast(`تمت زراعة ${CROP_AR[crop]}`);
+      setSelPlotId(null);
+      await refreshFarm();
+    } catch (e: any) { setToast(e?.message ?? "تعذرت الزراعة"); refreshFarm(); }
+    finally { busyPlots.current.delete(plotId); }
+  };
+  const doHarvestPlot = async (p: PlotData) => {
     if (busyPlots.current.has(p.id)) return;
-    const info = plotProgress(p, Date.now());
     busyPlots.current.add(p.id);
     try {
-      if (info.empty) {
-        if (!planting) { setToast("اختر محصولاً من زر البذور ثم اضغط على أرض فارغة"); return; }
-        await plantMut.mutateAsync({ plotId: p.id, cropType: planting });
-        setToast(`تمت زراعة ${CROP_AR[planting]}`);
-        await refreshFarm();
-      } else if (info.ready) {
-        const r: any = await harvestMut.mutateAsync({ plotId: p.id });
-        setToast(`تم حصاد ${CROP_AR[p.cropType as CropKey]} +${r.total} إلى المخزن`);
-        await refreshFarm();
-      } else {
-        setToast(`${CROP_AR[p.cropType as CropKey]} ينمو — يجهز بعد ${fmtLeft(new Date(p.readyAt as string).getTime() - Date.now())}`);
-      }
-    } catch (e: any) {
-      setToast(e?.message ?? "تعذرت العملية");
-      refreshFarm();
-    } finally { busyPlots.current.delete(p.id); }
+      const r: any = await harvestMut.mutateAsync({ plotId: p.id });
+      setToast(`تم حصاد ${CROP_AR[p.cropType as CropKey]} +${r.total} إلى المخزن`);
+      setSelPlotId(null);
+      await refreshFarm();
+    } catch (e: any) { setToast(e?.message ?? "تعذر الحصاد"); refreshFarm(); }
+    finally { busyPlots.current.delete(p.id); }
   };
+  // الضغط على أرض: وضع الزراعة يزرع فوراً في الفارغة، وإلا تُفتح لوحة الأرض (اختيار بذور أو معلومات المحصول)
+  const onPlotPress = (p: PlotData) => {
+    const info = plotProgress(p, Date.now());
+    if (info.empty && planting) { doPlant(p.id, planting); return; }
+    setSeedsOpen(false);
+    setSelPlotId((cur) => (cur === p.id ? null : p.id));
+  };
+  const selPlot = selPlotId != null ? plots.find((q) => q.id === selPlotId) ?? null : null;
+  const toggleSeeds = useCallback(() => setSeedsOpen((v) => !v), []);
+  const pickSeed = useCallback((k: CropKey) => { setPlanting(k); setSeedsOpen(false); setSelPlotId(null); setToast(`اختر أرضاً فارغة لزراعة ${CROP_AR[k]}`); }, []);
   const harvestAll = async () => {
     setSeedsOpen(false);
     if (readyCount === 0) { setToast("لا يوجد محصول ناضج للحصاد الآن"); return; }
@@ -443,6 +454,7 @@ export default function FarmScreen() {
           {floats.map((f) => <FloatText key={f.id} text={f.text} x={f.x} y={f.y} onDone={() => setFloats((l) => l.filter((q) => q.id !== f.id))} />)}
         </WorldCamera>
 
+        {selPlot ? <PlotPanel plot={selPlot} now={now} u={u} onPlant={doPlant} onHarvest={doHarvestPlot} onClose={() => setSelPlotId(null)} /> : null}
         {planting ? (
           <View pointerEvents="box-none" style={{ position: "absolute", top: 70 * u, left: 0, right: 0, alignItems: "center" }}>
             <Pressable onPress={() => setPlanting(null)} style={{ flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: "rgba(255,243,214,0.96)", borderColor: "#C8923A", borderWidth: 2, borderRadius: 16, paddingHorizontal: 12, paddingVertical: 6 }}>
@@ -518,33 +530,10 @@ export default function FarmScreen() {
                 <Btn {...G} k="sideDeal" onPress={() => router.push("/lucky-wheel")} />
 
                 {/* أسفل */}
-                {/* أدوات الزراعة: زران فقط — البذور والحصاد */}
-                {(() => {
-                  const bx = [222, 352]; const bw = 122, bh = 124;
-                  const Tool = ({ x, icon, label, active, badge, onPress }: { x: number; icon: any; label: string; active?: boolean; badge?: number; onPress: () => void }) => (
-                    <Pressable onPress={onPress} style={({ pressed }) => ({ position: "absolute", left: X(x), top: Y(924 - bh), width: bw * u, height: bh * u, borderRadius: 22 * u, backgroundColor: active ? "#FFE08A" : "#FFF3D6", borderWidth: 3 * u, borderColor: active ? "#E08A00" : "#C8923A", alignItems: "center", justifyContent: "center", transform: [{ scale: pressed ? 0.94 : 1 }] })}>
-                      <Image source={icon} resizeMode="contain" style={{ width: 72 * u, height: 72 * u }} />
-                      <Text style={{ fontSize: 22 * u, fontWeight: "900", color: INK, marginTop: 2 * u }}>{label}</Text>
-                      {badge ? <View style={[s.badge, { top: -8 * u, right: -8 * u, minWidth: 34 * u, height: 34 * u, borderRadius: 17 * u }]}><Text style={[s.badgeText, { fontSize: 20 * u }]}>{badge}</Text></View> : null}
-                    </Pressable>
-                  );
-                  return (
-                    <>
-                      <Tool x={bx[0]} icon={ICON_SEEDS} label="بذور" active={seedsOpen || !!planting} onPress={() => setSeedsOpen((v) => !v)} />
-                      <Tool x={bx[1]} icon={ICON_SICKLE} label="حصاد" badge={readyCount} onPress={harvestAll} />
-                      {seedsOpen ? (
-                        <View style={{ position: "absolute", left: X(bx[0]), top: Y(924 - bh - 150), flexDirection: "row", gap: 8 * u, padding: 10 * u, borderRadius: 22 * u, backgroundColor: "#FFF3D6", borderWidth: 3 * u, borderColor: "#C8923A" }}>
-                          {CROP_KEYS.map((k) => (
-                            <Pressable key={k} onPress={() => { setPlanting(k); setSeedsOpen(false); setToast(`اختر أرضاً فارغة لزراعة ${CROP_AR[k]}`); }} style={{ width: 96 * u, alignItems: "center", paddingVertical: 8 * u, borderRadius: 16 * u, backgroundColor: planting === k ? "#FFE08A" : "#FFFBEF", borderWidth: 2 * u, borderColor: planting === k ? "#E08A00" : "#E2C48A" }}>
-                              <Image source={CROP_ICON[k]} resizeMode="contain" style={{ width: 64 * u, height: 64 * u }} />
-                              <Text style={{ fontSize: 20 * u, fontWeight: "900", color: INK }}>{CROP_AR[k]}</Text>
-                            </Pressable>
-                          ))}
-                        </View>
-                      ) : null}
-                    </>
-                  );
-                })()}
+                {/* أدوات الزراعة: زران ثابتان (مكوّنات خارج الرسم، لا تُعاد إنشاؤها مع المؤقت) */}
+                <ToolBtn x={X(222)} y={Y(924 - 124)} w={122 * u} h={124 * u} u={u} icon={ICON_SEEDS} label="بذور" active={seedsOpen || !!planting} onPress={toggleSeeds} />
+                <ToolBtn x={X(352)} y={Y(924 - 124)} w={122 * u} h={124 * u} u={u} icon={ICON_SICKLE} label="حصاد" badge={readyCount} onPress={harvestAll} />
+                {seedsOpen ? <SeedPicker x={X(222)} y={Y(924 - 124 - 150)} u={u} planting={planting} onPick={pickSeed} /> : null}
                 <Btn {...G} k="shop" onPress={() => router.push("/(tabs)/store")} />
                 <Btn {...G} k="barn" onPress={() => setOpenCat("chicken")} />
                 <Btn {...G} k="storage" onPress={() => router.push("/(tabs)/storage")} />
