@@ -59,6 +59,7 @@ import {
 } from "@/lib/_core/manus-runtime";
 
 import { LocaleProvider } from "@/lib/_core/i18n";
+import { FarmSplash } from "@/components/farm-splash";
 
 
 /* =========================================================
@@ -415,6 +416,11 @@ export default function RootLayout() {
           {/* Authentication Protection */}
 
           <AuthGate />
+
+
+          {/* Splash overlay: the app loads underneath */}
+
+          <FarmSplash />
 
 
           <StatusBar
