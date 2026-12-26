@@ -22,6 +22,7 @@ import {
 
 import {
   ActivityIndicator,
+  DeviceEventEmitter,
   Platform,
   View,
 } from "react-native";
@@ -130,6 +131,16 @@ function AuthGate() {
     };
 
     void refreshSessionState();
+
+    if (Platform.OS !== "web") {
+      const sub = DeviceEventEmitter.addListener("cwaax-auth-changed", () => {
+        void refreshSessionState();
+      });
+      return () => {
+        active = false;
+        sub.remove();
+      };
+    }
 
     if (typeof window !== "undefined") {
       const handleAuthChanged = () => {
