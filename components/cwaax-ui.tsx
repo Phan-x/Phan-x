@@ -1,58 +1,78 @@
-export const TRADE_DAILY_RATE = 0.035;
+import type { ComponentProps, ReactNode } from "react";
+import { Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
+import MaterialIcons from "@expo/vector-icons/MaterialIcons";
 
-export const CWAAX = {
-  green: "#0B8754",
-  greenDark: "#076A42",
-  greenSoft: "#E8F7EF",
-  ink: "#101A16",
-  muted: "#77837D",
-  line: "#E7ECE9",
-  surface: "#F7F9F8",
-  white: "#FFFFFF",
-  red: "#D95C55",
-  gold: "#D19A32",
-  purple: "#7567D9",
-} as const;
+import { UsdtIcon } from "@/components/usdt-icon";
+import { CWAAX } from "@/constants/cwaax";
 
-const PLAN_COIN_CYCLE = [
-  "USDT", "ETH", "BNB", "XRP", "SOL", "ADA", "TRX", "TON",
-  "AVAX", "DOT", "LINK", "MATIC", "LTC", "BCH", "NEAR", "UNI",
-];
+export type IconName = ComponentProps<typeof MaterialIcons>["name"];
 
-const TRADE_AMOUNTS = [
-  50, 100, 150, 200, 250, 300, 350, 400, 450, 500, 550, 600, 650, 700,
-  800, 900, 1000, 1200, 1400, 1500, 2000, 2500, 3000, 3500, 4000, 5000,
-  7000, 8000, 9000, 10000, 15000, 20000, 25000, 30000, 40000, 50000,
-];
+export function Card({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
+  return <View style={[styles.card, style]}>{children}</View>;
+}
 
-export const TRADE_PLANS = TRADE_AMOUNTS.map((amount, index) => ({
-  amount,
-  // The last (highest) plan is always Bitcoin; every other plan cycles
-  // through a curated list of real, distinct coins for visual variety.
-  coin: index === TRADE_AMOUNTS.length - 1 ? "BTC" : PLAN_COIN_CYCLE[index % PLAN_COIN_CYCLE.length],
-}));
+export function IconButton({ icon, label, onPress }: { icon: IconName; label: string; onPress: () => void }) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      onPress={onPress}
+      style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}
+    >
+      <MaterialIcons name={icon} size={20} color={CWAAX.ink} />
+    </Pressable>
+  );
+}
 
-export const COINS = [
-  { symbol: "COIN", name: "عملات المزرعة", amount: "0", value: "—", change: "—", color: "#D19A32", mark: "COIN" },
-  { symbol: "USDT", name: "Tether USD", amount: "0", value: "$0.00", change: "—", color: "#26A17B", mark: "USDT" },
-];
+const PILL_TONES = {
+  success: { bg: CWAAX.greenSoft, fg: CWAAX.green },
+  warning: { bg: "#FBF2DF", fg: CWAAX.gold },
+  danger: { bg: "#FBE9E8", fg: CWAAX.red },
+};
 
-export const MARKETS = [
-  { symbol: "BTC/USDT", price: "السوق", change: "متاح", color: "#D98931", mark: "BTC" },
-  { symbol: "ETH/USDT", price: "السوق", change: "متاح", color: "#6675D1", mark: "ETH" },
-  { symbol: "USDT", price: "رصيدك", change: "مباشر", color: "#26A17B", mark: "USDT" },
-];
+export function StatusPill({ tone = "success", children }: { tone?: keyof typeof PILL_TONES; children: ReactNode }) {
+  return (
+    <View style={[styles.pill, { backgroundColor: PILL_TONES[tone].bg }]}>
+      <Text style={[styles.pillText, { color: PILL_TONES[tone].fg }]}>{children}</Text>
+    </View>
+  );
+}
 
-export const TRANSACTIONS = [
-  { id: "#CX-92031", title: "استقبال USDT", time: "اليوم، 10:42 ص", amount: "+ 250.00 USDT", status: "مكتملة", positive: true },
-  { id: "#CX-92016", title: "بدء عقد USDT", time: "أمس، 08:18 م", amount: "- 120.00 USDT", status: "مكتملة", positive: false },
-  { id: "#CX-91988", title: "شراء BTC", time: "28 أغسطس، 02:05 م", amount: "- 100.00 USDT", status: "مكتملة", positive: false },
-];
+export function CwaLogo() {
+  return (
+    <Text style={styles.logo}>
+      Cwa<Text style={{ color: CWAAX.green }}>AX</Text>
+    </Text>
+  );
+}
 
-export const quickActions = [
-  { label: "دفع", icon: "north-east" as const, route: "/send", tone: CWAAX.ink, filled: true },
-  { label: "استقبال", icon: "south-west" as const, route: "/receive", tone: CWAAX.green, filled: false },
-  { label: "شراء / بيع", icon: "swap-vert" as const, route: "/trade", tone: CWAAX.gold, filled: true },
-  { label: "تبديل", icon: "autorenew" as const, route: "/trade", tone: CWAAX.purple, filled: false },
-  { label: "أكثر", icon: "apps" as const, route: "/menu", tone: CWAAX.muted, filled: false },
-];
+export function CoinMark({ mark, color, size = 40 }: { mark: string; color: string; size?: number }) {
+  if (mark === "USDT") return <UsdtIcon size={size} />;
+  return (
+    <View style={[styles.coin, { width: size, height: size, borderRadius: size / 2, backgroundColor: color }]}>
+      <Text style={[styles.coinText, { fontSize: size * 0.28 }]} numberOfLines={1}>
+        {mark}
+      </Text>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  card: { backgroundColor: CWAAX.white, borderWidth: 1, borderColor: CWAAX.line, borderRadius: 18, padding: 14 },
+  iconButton: {
+    width: 42,
+    height: 42,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: CWAAX.line,
+    backgroundColor: CWAAX.white,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  pressed: { opacity: 0.62 },
+  pill: { alignSelf: "flex-start", borderRadius: 999, paddingHorizontal: 9, paddingVertical: 4 },
+  pillText: { fontSize: 10, fontWeight: "900" },
+  logo: { color: CWAAX.ink, fontSize: 20, fontWeight: "900" },
+  coin: { alignItems: "center", justifyContent: "center" },
+  coinText: { color: CWAAX.white, fontWeight: "900" },
+});
