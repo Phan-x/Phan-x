@@ -10,9 +10,11 @@ import { useAuth } from "@/hooks/use-auth";
 import { WalkingAnimal } from "@/components/walking-animal";
 import { AnimalArt, CoinIcon, ProductArt, WORLD } from "@/components/farm-art";
 import { PenScreen } from "@/components/pen-screen";
+import { WorldCamera, type CameraHandle } from "@/components/world-camera";
+import { HOME, TILE_H, TILE_W, WORLD_CATS, WORLD_H, WORLD_PREVIEW, WORLD_TILES, WORLD_W } from "@/constants/farm-world";
 
 type Cat = "chicken" | "sheep" | "goat" | "cow" | "pig" | "bee";
-const CATS = WORLD.cats as unknown as Record<Cat, { name: string; sprite: string; w: number; slots: number[][]; label: number[] }>;
+const CATS = WORLD_CATS;
 const CAT_KEYS = Object.keys(CATS) as Cat[];
 const fmt = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 2 });
 const pad2 = (n: number) => String(n).padStart(2, "0");
@@ -25,11 +27,8 @@ const fmtFeed = (ms: number) => {
   if (h > 0) return `${h}:${pad2(m)}:${pad2(s)}`;
   return `${pad2(m)}:${pad2(s)}`;
 };
-const WW = WORLD.W, WH = WORLD.H;
+const WW = WORLD_W, WH = WORLD_H;
 const pts = (a: number[][]) => a.map((p) => p.join(",")).join(" ");
-
-/* خلفية المشهد: لوحة المزرعة الأفقية (1672×941) بلا واجهة ولا حيوانات */
-const BG = require("../../assets/farm/world_land.jpg");
 
 /* أزرار الواجهة المقصوصة من التصميم: [x0, y0, x1, y1] بإحداثيات الصورة 1672×941، مع هامش قص 3px */
 const UI = {
@@ -86,6 +85,18 @@ function FlyingBee({ cx, cy, sc, seed }: { cx: number; cy: number; sc: number; s
   const ty = a.interpolate({ inputRange: pts, outputRange: pts.map((q) => Math.sin(q * Math.PI * 4 + seed) * r * 0.55) });
   return <Animated.Text pointerEvents="none" style={{ position: "absolute", left: cx * sc - 8, top: cy * sc - 8, fontSize: Math.max(12, 30 * sc), zIndex: 9500, transform: [{ translateX: tx }, { translateY: ty }] }}>🐝</Animated.Text>;
 }
+
+/** أرض العالم مقسّمة إلى بلاطات؛ memo كي لا تُعاد مع تحديث المؤقتات كل ثانية. */
+const WorldGround = React.memo(function WorldGround({ sc }: { sc: number }) {
+  return (
+    <View pointerEvents="none" style={{ position: "absolute", left: 0, top: 0, width: WW * sc, height: WH * sc }}>
+      <Image source={WORLD_PREVIEW} fadeDuration={0} resizeMode="stretch" style={{ position: "absolute", left: 0, top: 0, width: WW * sc, height: WH * sc }} />
+      {WORLD_TILES.map((row, r) => row.map((src, c) => (
+        <Image key={`${r}-${c}`} source={src} fadeDuration={0} resizeMode="stretch" style={{ position: "absolute", left: c * TILE_W * sc, top: r * TILE_H * sc, width: TILE_W * sc + 0.7, height: TILE_H * sc + 0.7 }} />
+      )))}
+    </View>
+  );
+});
 
 /* ---------- حركة ---------- */
 function Wander({ seed, children }: { seed: number; children: React.ReactNode }) {
@@ -185,8 +196,7 @@ export default function FarmScreen() {
   const [now, setNow] = useState(Date.now());
   const [toast, setToast] = useState<string | null>(null);
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(null), 3500); return () => clearTimeout(t); }, [toast]);
-  const scroller = useRef<ScrollView>(null);
-  const didCenter = useRef(false);
+  const camera = useRef<CameraHandle>(null);
   // مؤقت حي كل ثانية لعرض عدادات الإطعام بدقة
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
 
@@ -202,11 +212,10 @@ export default function FarmScreen() {
     onError: (e) => setToast(`تعذر الجمع: ${e.message}`),
   });
 
-  // مقياس العالم: اللوحة تغطي الشاشة بالكامل (cover) وتتمركز؛ الزائد يُقصّ أو يُمرَّر أفقيًا
-  const sc = Math.max(box.h / WH, box.w / WW);
+  // مقياس العالم عند التكبير 1: ثابت في الوضعين (حسب الضلع الأطول)، والعالم أكبر من الشاشة بعدة أضعاف
+  const sc = Math.max(box.w, box.h) / 1672;
   const worldW = WW * sc;
   const worldH = WH * sc;
-  const oy = (box.h - worldH) / 2;
   const chipScale = Math.min(1, Math.max(0.85, sc * 2));
   // مقياس الواجهة: التصميم الأصلي 1672×941
   const portrait = box.w < box.h;
@@ -360,7 +369,7 @@ export default function FarmScreen() {
         }
         out.push(
           <View key={`a${a.id}`} style={{ position: "absolute", left: x * sc - w / 2, top: y * sc - h, width: w, height: h, zIndex: Math.round(y) }}>
-            <WalkingAnimal type={key} w={w} h={h} sc={sc} home={[x, y]} area={key === "pig" ? WORLD.pen : WORLD.pasture} seed={a.id + i} fed={fed} fedAt={fedAt} food={Math.min(1, feedRem / 36000000)} onPress={() => setOpenCat(key)}>
+            <WalkingAnimal type={key} w={w} h={h} sc={sc} home={[x, y]} area={c.area} seed={a.id + i} fed={fed} fedAt={fedAt} food={Math.min(1, feedRem / 36000000)} onPress={() => setOpenCat(key)}>
               {statusBadge}
               {hungry}
               {bubble}
@@ -384,17 +393,11 @@ export default function FarmScreen() {
   return (
     <ScreenContainer className="px-0" edges={["top", "left", "right"]}>
       <View style={s.field} onLayout={(e) => { const { width, height } = e.nativeEvent.layout; setBox({ w: width, h: height }); }}>
-        <ScrollView ref={scroller} horizontal showsHorizontalScrollIndicator={false} bounces={false}
-          contentContainerStyle={{ width: worldW, height: box.h }}
-          onContentSizeChange={() => { if (!didCenter.current && worldW > box.w) { didCenter.current = true; scroller.current?.scrollTo({ x: (worldW - box.w) / 2, animated: false }); } }}>
-          <View style={{ width: worldW, height: box.h }}>
-            <View style={{ position: "absolute", left: 0, top: oy, width: worldW, height: worldH }}>
-              <Image source={BG} resizeMode="stretch" style={{ position: "absolute", left: 0, top: 0, width: worldW, height: worldH }} />
-              {items}
-              {floats.map((f) => <FloatText key={f.id} text={f.text} x={f.x} y={f.y} onDone={() => setFloats((l) => l.filter((q) => q.id !== f.id))} />)}
-            </View>
-          </View>
-        </ScrollView>
+        <WorldCamera ref={camera} viewW={box.w} viewH={box.h} worldW={worldW} worldH={worldH} homeX={HOME.x / WW} homeY={HOME.y / WH}>
+          <WorldGround sc={sc} />
+          {items}
+          {floats.map((f) => <FloatText key={f.id} text={f.text} x={f.x} y={f.y} onDone={() => setFloats((l) => l.filter((q) => q.id !== f.id))} />)}
+        </WorldCamera>
 
         {toast ? <View style={[s.errBar, { top: undefined, bottom: 100, left: 12, right: 12 }]}><Text style={s.errBarText}>{toast}</Text></View> : null}
         {state.error ? <View style={s.errBar}><Text style={s.errBarText}>تعذر تحميل المزرعة: {state.error.message}</Text></View> : null}
@@ -451,6 +454,11 @@ export default function FarmScreen() {
                   <Text style={{ fontSize: 28 * u, fontWeight: "900", color: INK }}>{done}/3</Text>
                 </View>
 
+                {/* العودة إلى المزرعة الرئيسية */}
+                <Pressable onPress={() => camera.current?.home()} hitSlop={8} accessibilityLabel="العودة إلى المزرعة" style={({ pressed }) => ({ position: "absolute", left: X(42), top: Y(455), width: 84 * u, height: 84 * u, borderRadius: 42 * u, backgroundColor: "#FBEBC4", borderWidth: 4 * u, borderColor: "#B9772F", alignItems: "center", justifyContent: "center", transform: [{ scale: pressed ? 0.92 : 1 }] })}>
+                  <Text style={{ fontSize: 40 * u }}>🏠</Text>
+                </Pressable>
+
                 {/* يمين: أزرار جانبية */}
                 <Btn {...G} k="sideGift" onPress={() => router.push("/referral")} />
                 <Btn {...G} k="sideFriends" onPress={() => router.push("/referral")} />
@@ -461,7 +469,7 @@ export default function FarmScreen() {
                 <Btn {...G} k="barn" onPress={() => setOpenCat("chicken")} />
                 <Btn {...G} k="storage" onPress={() => router.push("/(tabs)/storage")} />
                 <Btn {...G} k="wallet" onPress={() => router.push("/(tabs)/assets")} />
-                <Btn {...G} k="basket" onPress={() => { lastPos.current = { x: box.w / 2, y: box.h / 2 }; pending.forEach((p) => collect.mutate({ productionId: p.id })); }}
+                <Btn {...G} k="basket" onPress={() => { lastPos.current = camera.current?.center() ?? { x: 0, y: 0 }; pending.forEach((p) => collect.mutate({ productionId: p.id })); }}
                   badge={pending.length ? <View style={[s.badge, { top: -6 * u, right: -6 * u, minWidth: 34 * u, height: 34 * u, borderRadius: 17 * u }]}><Text style={[s.badgeText, { fontSize: 20 * u }]}>{pending.length}</Text></View> : undefined} />
               </>
             );
