@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
-import { useRouter } from "expo-router";
+import { useRouter, type ErrorBoundaryProps } from "expo-router";
 import { ScreenContainer } from "@/components/screen-container";
 import { Card, IconButton, StatusPill, type IconName } from "@/components/cwaax-ui";
 import { CWAAX } from "@/constants/cwaax";
@@ -31,6 +31,21 @@ function fmtDate(value: string | Date | number | null | undefined) {
     hour: "2-digit",
     minute: "2-digit",
   });
+}
+
+/** إن حدث خطأ أثناء رسم لوحة الإدارة تظهر رسالته بدل الصفحة البيضاء */
+export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
+  return (
+    <ScreenContainer>
+      <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 24, gap: 12 }}>
+        <Text style={{ fontSize: 16, fontWeight: "900", color: "#D95C55", textAlign: "center" }}>تعذر عرض لوحة الإدارة</Text>
+        <Text selectable style={{ fontSize: 12, color: "#333", textAlign: "left", writingDirection: "ltr" }}>{String(error?.message ?? error)}</Text>
+        <Pressable onPress={retry} style={{ backgroundColor: "#1F8F6A", paddingHorizontal: 20, paddingVertical: 10, borderRadius: 12 }}>
+          <Text style={{ color: "#fff", fontWeight: "800" }}>إعادة المحاولة</Text>
+        </Pressable>
+      </View>
+    </ScreenContainer>
+  );
 }
 
 export default function AdminScreen() {
