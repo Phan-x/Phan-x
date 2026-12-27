@@ -36,6 +36,9 @@ export const WorldCamera = forwardRef<CameraHandle, Props>(function WorldCamera(
 
   // عند تغيّر حجم الشاشة (تدوير الجوال) نحافظ على نفس المكان من العالم
   useEffect(() => {
+    // على الويب تُخفى المزرعة عند فتح صفحة أخرى فيصبح قياسها 0، والقسمة 0/0 تُفسد موضع الكاميرا (NaN) فتتجمّد الخريطة.
+    // نتجاهل القياس الصفري ونحتفظ بآخر موضع صحيح.
+    if (!(viewW > 0 && viewH > 0 && worldW > 0 && worldH > 0)) return;
     const p = prev.current;
     const z0 = zoom.get();
     const fx = p ? (p.vw / 2 - tx.get()) / (p.ww * z0) : homeX;
