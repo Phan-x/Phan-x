@@ -2887,7 +2887,7 @@ export const CROP_GROW_MS_BY_TYPE: Record<string, number> = {
 };
 /** مواقع الأراضي على الخريطة الكبيرة (إحداثيات العالم) — مركز كل قطعة تربة */
 export const PLOT_LAYOUT: ReadonlyArray<readonly [number, number]> = [
-  [2600, 1340], [3080, 1060], [3560, 1245], [2535, 470], [3200, 300],
+  [2600, 1340], [3080, 1060], [3560, 1245], [2535, 470], [3200, 300], [3980, 1330],
 ];
 /** ترتيب المحاصيل الممنوحة في الأراضي الأولى لكل حساب جديد */
 const STARTER_CROPS = ["wheat", "corn", "tomato", "potato", "lettuce"] as const;
@@ -3056,15 +3056,17 @@ function rowsOf(r: any): any[] { return Array.isArray(r) ? r : (r?.rows ?? []); 
 
 /** ينشئ أراضي المستخدم عند أول دخول: ينقل زراعاته القديمة أو يمنحه محاصيل ناضجة (مرة واحدة فقط) */
 async function ensureUserPlots(tx: any, userId: number) {
-  const existing = rowsOf(await tx.execute(sql`SELECT 1 FROM farm_plots WHERE "userId" = ${userId} LIMIT 1`));
-  if (existing.length) return;
+  const existing = rowsOf(await tx.execute(sql`SELECT "plotIndex" FROM farm_plots WHERE "userId" = ${userId}`));
+  if (existing.length >= PLOT_LAYOUT.length) return;
   // قفل استشاري لمنع إنشاء مزدوج عند طلبين متزامنين
   await tx.execute(sql`SELECT pg_advisory_xact_lock(${userId}::bigint + 7700000000)`);
-  const again = rowsOf(await tx.execute(sql`SELECT 1 FROM farm_plots WHERE "userId" = ${userId} LIMIT 1`));
-  if (again.length) return;
+  const again = rowsOf(await tx.execute(sql`SELECT "plotIndex" FROM farm_plots WHERE "userId" = ${userId}`));
+  if (again.length >= PLOT_LAYOUT.length) return;
   for (let i = 0; i < PLOT_LAYOUT.length; i++) {
     await tx.execute(sql`INSERT INTO farm_plots ("userId", "plotIndex", x, y) VALUES (${userId}, ${i}, ${PLOT_LAYOUT[i][0]}, ${PLOT_LAYOUT[i][1]}) ON CONFLICT ("userId", "plotIndex") DO NOTHING`);
   }
+  // حساب لديه أراضٍ سابقاً: أضيفت له الأرض الجديدة فارغة فقط، دون نقل زراعات أو منحة
+  if (again.length) return;
   const now = new Date();
   const old = rowsOf(await tx.execute(sql`SELECT "cropType", "plantedAt", "readyAt" FROM farm_crop_fields WHERE "userId" = ${userId} AND "plantedAt" IS NOT NULL AND "readyAt" IS NOT NULL`));
   const stock = rowsOf(await tx.execute(sql`SELECT COALESCE(SUM(quantity),0)::int AS q FROM farm_crop_stock WHERE "userId" = ${userId}`));
