@@ -7,6 +7,7 @@ import { RotatePrompt } from "@/components/rotate-prompt";
 import { ScreenContainer } from "@/components/screen-container";
 import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/hooks/use-auth";
+import { playAnimal, setOnFarm } from "@/lib/sound";
 import { WalkingAnimal } from "@/components/walking-animal";
 import { AnimalArt, CoinIcon, ProductArt, WORLD } from "@/components/farm-art";
 import { GameToasts, useGameToasts } from "@/components/game-toasts";
@@ -241,6 +242,30 @@ export default function FarmScreen() {
     return () => { try { (screen as any).orientation?.unlock?.(); } catch { /* ignore */ } };
   }, []);
   const animals: any[] = state.data?.animals ?? [];
+
+  // أصوات الطبيعة والحيوانات في المزرعة فقط
+  useEffect(() => {
+    setOnFarm(focused);
+    return () => setOnFarm(false);
+  }, [focused]);
+  // صوت الحظيرة عند فتحها أو التبديل بينها
+  useEffect(() => { if (openCat) playAnimal(openCat); }, [openCat]);
+  // بين حين وآخر يصدر أحد حيواناتك صوتاً خفيفاً
+  const ownedTypes = [...new Set(animals.map((a) => String(a.animalType)))].sort().join(",");
+  useEffect(() => {
+    if (!focused || openCat || !ownedTypes) return;
+    const types = ownedTypes.split(",");
+    let timer: ReturnType<typeof setTimeout>;
+    const next = () => {
+      timer = setTimeout(() => {
+        const type = types[Math.floor(Math.random() * types.length)];
+        playAnimal(type === "chicken" && Math.random() < 0.25 ? "rooster" : type, 0.35);
+        next();
+      }, 9000 + Math.random() * 9000);
+    };
+    next();
+    return () => clearTimeout(timer);
+  }, [focused, openCat, ownedTypes]);
   const feeding = useRef(new Set<number>());
   const feedMut = trpc.farm.feedAnimal.useMutation();
   // ضغطة على رمز العلف: تُخصم حصة واحدة من أوفر محصول في المخزن وتبدأ دورة جديدة لهذا الحيوان فقط
@@ -434,7 +459,7 @@ export default function FarmScreen() {
       const [lx, ly] = c.label;
       out.push(
         <View key={`l${key}`} pointerEvents="box-none" style={{ position: "absolute", left: lx * sc - 70, top: ly * sc, width: 140, alignItems: "center", zIndex: 9000 }}>
-          <Pressable onPress={() => (list.length === 0 ? router.push("/(tabs)/store") : setOpenCat(key))} hitSlop={6} style={[s.chip, { transform: [{ scale: chipScale }] }]}>
+          <Pressable onPress={() => { playAnimal(key); if (list.length === 0) router.push("/(tabs)/store"); else setOpenCat(key); }} hitSlop={6} style={[s.chip, { transform: [{ scale: chipScale }] }]}>
             <Text style={s.chipText} numberOfLines={1}>{c.name}</Text>
             {list.length === 0 ? <View style={s.chipPlus}><Text style={s.chipPlusText}>+</Text></View> : null}
           </Pressable>
