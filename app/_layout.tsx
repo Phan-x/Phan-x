@@ -61,6 +61,7 @@ import {
 
 import { LocaleProvider } from "@/lib/_core/i18n";
 import { FarmSplash } from "@/components/farm-splash";
+import { setInGame } from "@/lib/sound";
 
 
 /* =========================================================
@@ -208,6 +209,16 @@ function AuthGate() {
     );
   }
 
+  return null;
+}
+
+/* الموسيقى تعمل في كل صفحات اللعبة، وتتوقف في صفحات الدخول */
+function SoundController() {
+  const segments = useSegments();
+  const first = segments[0] as string | undefined;
+  useEffect(() => {
+    setInGame(!PUBLIC_ROUTES.includes(first ?? ""));
+  }, [first]);
   return null;
 }
 
@@ -427,6 +438,7 @@ export default function RootLayout() {
           {/* Authentication Protection */}
 
           <AuthGate />
+          <SoundController />
 
 
           {/* Splash overlay: the app loads underneath */}
