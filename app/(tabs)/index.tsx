@@ -9,6 +9,7 @@ import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/hooks/use-auth";
 import { WalkingAnimal } from "@/components/walking-animal";
 import { AnimalArt, CoinIcon, ProductArt, WORLD } from "@/components/farm-art";
+import { GameToasts, useGameToasts } from "@/components/game-toasts";
 import { PenScreen } from "@/components/pen-screen";
 import { WorldCamera, type CameraHandle } from "@/components/world-camera";
 import { PlotsLayer, ToolBtn, SeedPicker, PlotPanel, plotProgress, CROP_KEYS, CROP_AR, CROP_ICON, ICON_SEEDS, ICON_SICKLE, fmtLeft, type CropKey, type PlotData } from "@/components/farm-plots";
@@ -195,8 +196,7 @@ export default function FarmScreen() {
   const [tasksOpen, setTasksOpen] = useState(false);
   const [floats, setFloats] = useState<{ id: number; text: string; x: number; y: number }[]>([]);
   const [now, setNow] = useState(Date.now());
-  const [toast, setToast] = useState<string | null>(null);
-  useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(null), 3500); return () => clearTimeout(t); }, [toast]);
+  const { toasts, show: showToast, dismiss: dismissToast } = useGameToasts();
   const camera = useRef<CameraHandle>(null);
   // مؤقت حي كل ثانية لعرض عدادات الإطعام بدقة
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
@@ -210,7 +210,7 @@ export default function FarmScreen() {
       setFloats((f) => [...f, { id: Date.now(), text: label, x: lastPos.current.x, y: lastPos.current.y }]);
       await Promise.all([utils.farm.state.invalidate()]);
     },
-    onError: (e) => setToast(`تعذر الجمع: ${e.message}`),
+    onError: (e) => showToast(`تعذر الجمع: ${e.message}`, "error"),
   });
 
   // مقياس العالم عند التكبير 1: ثابت في الوضعين (حسب الضلع الأطول)، والعالم أكبر من الشاشة بعدة أضعاف
@@ -247,13 +247,13 @@ export default function FarmScreen() {
   const feed = async (animalId: number) => {
     if (feeding.current.has(animalId)) return;
     const stock: any[] = [...((state.data as any)?.crops?.stock ?? [])].sort((p, q) => q.quantity - p.quantity);
-    if (!stock[0] || stock[0].quantity < 1) { setToast("لا يوجد علف في المخزن. ازرع واحصد أولاً."); return; }
+    if (!stock[0] || stock[0].quantity < 1) { showToast("لا يوجد علف في المخزن. ازرع واحصد أولاً.", "error"); return; }
     feeding.current.add(animalId);
     try {
       await feedMut.mutateAsync({ animalId, cropType: stock[0].cropType });
       await Promise.all([utils.farm.state.invalidate(), utils.farm.missions.invalidate()]);
     } catch (e: any) {
-      setToast(`تعذر الإطعام: ${e.message}`);
+      showToast(`تعذر الإطعام: ${e.message}`, "error");
     } finally {
       feeding.current.delete(animalId);
     }
@@ -274,10 +274,10 @@ export default function FarmScreen() {
     busyPlots.current.add(plotId);
     try {
       await plantMut.mutateAsync({ plotId, cropType: crop });
-      setToast(`تمت زراعة ${CROP_AR[crop]}`);
+      showToast(`تمت الزراعة بنجاح · ${CROP_AR[crop]}`, "success", { icon: ICON_SEEDS });
       setSelPlotId(null);
       await refreshFarm();
-    } catch (e: any) { setToast(e?.message ?? "تعذرت الزراعة"); refreshFarm(); }
+    } catch (e: any) { showToast(e?.message ?? "تعذرت الزراعة", "error"); refreshFarm(); }
     finally { busyPlots.current.delete(plotId); }
   };
   const doHarvestPlot = async (p: PlotData) => {
@@ -285,10 +285,10 @@ export default function FarmScreen() {
     busyPlots.current.add(p.id);
     try {
       const r: any = await harvestMut.mutateAsync({ plotId: p.id });
-      setToast(`تم حصاد ${CROP_AR[p.cropType as CropKey]} +${r.total} إلى المخزن`);
+      showToast(`تم الحصاد بنجاح · ${CROP_AR[p.cropType as CropKey]} +${r.total}`, "success", { icon: CROP_ICON[p.cropType as CropKey] });
       setSelPlotId(null);
       await refreshFarm();
-    } catch (e: any) { setToast(e?.message ?? "تعذر الحصاد"); refreshFarm(); }
+    } catch (e: any) { showToast(e?.message ?? "تعذر الحصاد", "error"); refreshFarm(); }
     finally { busyPlots.current.delete(p.id); }
   };
   // الضغط على أرض: وضع الزراعة يزرع فوراً في الفارغة، وإلا تُفتح لوحة الأرض (اختيار بذور أو معلومات المحصول)
@@ -300,16 +300,16 @@ export default function FarmScreen() {
   };
   const selPlot = selPlotId != null ? plots.find((q) => q.id === selPlotId) ?? null : null;
   const toggleSeeds = useCallback(() => setSeedsOpen((v) => !v), []);
-  const pickSeed = useCallback((k: CropKey) => { setPlanting(k); setSeedsOpen(false); setSelPlotId(null); setToast(`اختر أرضاً فارغة لزراعة ${CROP_AR[k]}`); }, []);
+  const pickSeed = useCallback((k: CropKey) => { setPlanting(k); setSeedsOpen(false); setSelPlotId(null); showToast(`اختر أرضاً فارغة لزراعة ${CROP_AR[k]}`, "info", { icon: CROP_ICON[k] }); }, []);
   const harvestAll = async () => {
     setSeedsOpen(false);
-    if (readyCount === 0) { setToast("لا يوجد محصول ناضج للحصاد الآن"); return; }
+    if (readyCount === 0) { showToast("لا يوجد محصول ناضج للحصاد الآن", "info"); return; }
     try {
       const r: any = await harvestAllMut.mutateAsync();
       const parts = Object.entries(r.gained as Record<string, number>).map(([k, v]) => `${CROP_AR[k as CropKey]} ${v}`).join("، ");
-      setToast(`تم الحصاد: ${parts}`);
+      showToast(`تم الحصاد بنجاح · ${parts}`, "success", { icon: ICON_SICKLE });
       await refreshFarm();
-    } catch (e: any) { setToast(e?.message ?? "تعذر الحصاد"); refreshFarm(); }
+    } catch (e: any) { showToast(e?.message ?? "تعذر الحصاد", "error"); refreshFarm(); }
   };
   const productions: any[] = state.data?.productions ?? [];
   const pending = useMemo(() => productions.filter((p) => !p.collectedAt), [productions]);
@@ -321,8 +321,8 @@ export default function FarmScreen() {
   const missions = trpc.farm.missions.useQuery(undefined, { enabled: !!user, refetchInterval: 8000, refetchOnWindowFocus: true });
   useEffect(() => { if (tasksOpen) missions.refetch(); }, [tasksOpen]);
   const claim = trpc.farm.claimMission.useMutation({
-    onSuccess: (r) => setToast(`تمت إضافة ${r.amount} عملة مزرعة`),
-    onError: (e) => setToast(e.message),
+    onSuccess: (r) => showToast(`تمت إضافة ${r.amount} عملة مزرعة`, "success", { emoji: "🪙" }),
+    onError: (e) => showToast(e.message, "error"),
     onSettled: () => Promise.all([utils.farm.missions.invalidate(), utils.farm.state.invalidate()]),
   });
   const m = missions.data;
@@ -464,8 +464,6 @@ export default function FarmScreen() {
             </Pressable>
           </View>
         ) : null}
-        {toast ? <View style={[s.errBar, { top: undefined, bottom: 100, left: 12, right: 12 }]}><Text style={s.errBarText}>{toast}</Text></View> : null}
-        {state.error ? <View style={s.errBar}><Text style={s.errBarText}>تعذر تحميل المزرعة: {state.error.message}</Text></View> : null}
 
         {/* ===== الواجهة: مقصوصة من التصميم ومطابقة له ===== */}
         <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
@@ -546,6 +544,10 @@ export default function FarmScreen() {
         </View>
 
         {/* ===== رسالة تدوير الجوال ===== */}
+        {/* خطأ التحميل: شريط صغير يبقى حتى يزول الخطأ */}
+        {state.error ? <View pointerEvents="none" style={s.loadError}><Text style={s.loadErrorText} numberOfLines={3}>تعذر تحميل المزرعة: {state.error.message}</Text></View> : null}
+        <GameToasts toasts={toasts} onDone={dismissToast} top={planting ? 70 * u + 48 : Math.max(44, 108 * u)} />
+
         {portrait && mode === "ask" ? <RotatePrompt onStart={startLandscape} onContinue={() => setMode("portrait")} hint={rotateHint} /> : null}
       </View>
 
@@ -579,9 +581,9 @@ export default function FarmScreen() {
 
 const CREAM = "#F8E3B3", EDGE = "#D9A859", BROWN = "#7A4A1E";
 const s = StyleSheet.create({
+  loadError: { position: "absolute", bottom: 90, alignSelf: "center", maxWidth: 320, backgroundColor: "#FFF0E6", borderColor: "#D9603F", borderWidth: 2, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 6, zIndex: 99999 },
+  loadErrorText: { color: "#8E2F18", fontSize: 12, fontWeight: "900", textAlign: "center" },
   field: { flex: 1, backgroundColor: "#6DB83F", overflow: "hidden" },
-  errBar: { position: "absolute", top: 120, left: 100, right: 70, backgroundColor: "#FDE8E4", borderColor: "#E5352B", borderWidth: 1.5, borderRadius: 10, padding: 8, zIndex: 99999 },
-  errBarText: { color: "#8E1F18", fontSize: 11, fontWeight: "800", textAlign: "right" },
   bubble: { width: 30, height: 30, borderRadius: 15, backgroundColor: "#fff", borderWidth: 2, borderColor: "#F3B63F", alignItems: "center", justifyContent: "center" },
   chip: { flexDirection: "row", alignItems: "center", gap: 4, backgroundColor: "rgba(122,74,30,0.92)", borderRadius: 10, paddingHorizontal: 7, paddingVertical: 2, borderWidth: 1, borderColor: "#5C3719" },
   chipText: { color: "#FFF1D0", fontSize: 9, fontWeight: "900" },
