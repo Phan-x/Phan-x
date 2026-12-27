@@ -9,6 +9,7 @@
  * التمرير: الجذر يملأ الشاشة ولا يتمرّر. الشريط العلوي والتبويبات والشريط السفلي خارج أي ScrollView،
  * وقائمة الحيوانات ScrollView وحيد بارتفاع محدود (flex:1).
  */
+import { GameToasts, useGameToasts } from "@/components/game-toasts";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Image, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -97,7 +98,7 @@ export function PenScreen({ visible, cat, onCat, onClose, onStore, onTopUp }: Pr
   const [box, setBox] = useState({ w: 800, h: 500 });
   const [now, setNow] = useState(Date.now());
   const [busy, setBusy] = useState<Set<number>>(new Set());
-  const [toast, setToast] = useState<{ ok: boolean; text: string } | null>(null);
+  const { toasts, show: showToast, dismiss: dismissToast } = useGameToasts();
 
   // مؤقت حقيقي: يتحدّث كل ثانية ما دامت الحظيرة مفتوحة
   useEffect(() => {
@@ -106,14 +107,13 @@ export function PenScreen({ visible, cat, onCat, onClose, onStore, onTopUp }: Pr
     const t = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(t);
   }, [visible]);
-  useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(null), 3200); return () => clearTimeout(t); }, [toast]);
 
   const collect = trpc.farm.collect.useMutation({
     onSuccess: async (r: any) => {
-      setToast({ ok: true, text: `تم جمع ${r.productName ?? "الإنتاج"} → المخزن` });
+      showToast(`تم جمع ${r.productName ?? "الإنتاج"} → المخزن`, "success", { emoji: "🧺" });
       await Promise.all([utils.farm.state.invalidate(), utils.wallet.balances.invalidate(), utils.wallet.transactions.invalidate()]);
     },
-    onError: (e) => setToast({ ok: false, text: `تعذر الجمع: ${e.message}` }),
+    onError: (e) => showToast(`تعذر الجمع: ${e.message}`, "error"),
   });
   const doCollect = (productionId: number) => {
     if (busy.has(productionId)) return;                      // منع الجمع مرتين من الواجهة (والخادم يرفض التكرار أيضاً)
@@ -331,7 +331,7 @@ export function PenScreen({ visible, cat, onCat, onClose, onStore, onTopUp }: Pr
           </ScrollView>
         </View>
 
-        {toast ? <View pointerEvents="none" style={[s.toast, { backgroundColor: toast.ok ? "#2E8F25" : "#B3261E", bottom: footH + 18 }]}><Text style={s.toastText}>{toast.text}</Text></View> : null}
+        <GameToasts toasts={toasts} onDone={dismissToast} top={f(150, 60)} />
 
         {/* ===== الشريط السفلي (ثابت): العودة + إجمالي الإنتاج المجموع ===== */}
         <View style={[s.footer, { height: footH }]}>
@@ -401,8 +401,6 @@ const s = StyleSheet.create({
   err: { backgroundColor: "#FDE8E4", borderColor: "#E5352B", borderWidth: 1.5, borderRadius: 12, padding: 10 },
   errText: { color: "#8E1F18", fontSize: 12, fontWeight: "800", textAlign: "right", ...rtl },
 
-  toast: { position: "absolute", alignSelf: "center", paddingHorizontal: 16, paddingVertical: 8, borderRadius: 14, zIndex: 50 },
-  toastText: { color: "#fff", fontWeight: "900", fontSize: 13, ...rtl },
 
   footer: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10, paddingHorizontal: 12, marginTop: 6 },
   back: { flex: 1, maxWidth: 520, height: "88%", flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 10, backgroundColor: "#D98C2F", borderWidth: 4, borderColor: "#A8641A" },
