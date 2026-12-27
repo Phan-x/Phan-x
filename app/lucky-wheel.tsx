@@ -3,6 +3,7 @@ import { Animated, Easing, Image, Platform, Pressable, Share, StyleSheet, Text, 
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useRouter } from "expo-router";
 import { createAudioPlayer } from "expo-audio";
+import { effectsEnabled, effectsVolume } from "@/lib/sound";
 import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/hooks/use-auth";
 
@@ -84,9 +85,11 @@ const genId = () => {
 const SND = { tick: require("../assets/farm/wheel/tick.wav"), win: require("../assets/farm/wheel/win.wav"), lose: require("../assets/farm/wheel/lose.wav") };
 const players: Record<string, any> = {};
 function play(name: keyof typeof SND) {
+  if (!effectsEnabled()) return;
   try {
     if (!players[name]) players[name] = createAudioPlayer(SND[name]);
     const p = players[name];
+    p.volume = effectsVolume();
     p.seekTo?.(0);
     p.play();
   } catch { /* الصوت اختياري */ }
