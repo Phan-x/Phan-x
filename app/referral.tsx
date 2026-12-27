@@ -24,7 +24,7 @@ const A = {
   trophy: require("../assets/referral/trophy.png"), howto: require("../assets/referral/howto_title.png"),
   btnShare: require("../assets/referral/btn_share.png"), btnInvite: require("../assets/referral/btn_invite.png"),
   daisyA: require("../assets/referral/daisy_a.png"), daisyB: require("../assets/referral/daisy_b.png"), daisyC: require("../assets/referral/daisy_c.png"), daisyD: require("../assets/referral/daisy_d.png"),
-  close: require("../assets/referral/btn_close.png"),
+  close: require("../assets/farm/wheel/btn_close.png"),
 };
 // [x, y, w, h] في إحداثيات التصميم
 const L: Record<string, number[]> = {
@@ -94,16 +94,47 @@ export default function ReferralScreen() {
     } catch { show("تعذر نسخ الرابط، حاول مرة أخرى"); }
   }, [link, show]);
 
-  const share = useCallback(async (full: boolean) => {
+  const share = useCallback(async () => {
     if (!link) { show("الرابط غير جاهز بعد"); return; }
-    const text = full
-      ? `🎁 انضم إلي في المزرعة واربح مكافآت!\n✅ سجّل عبر رابط الدعوة الخاص بي وابدأ خلال دقائق\n🔑 كود الدعوة: ${code}\n\n👇 اضغط للتسجيل الآن\n${link}`
-      : link;
+    const text = `🌾✨ مرحباً بك في عالم مزرعة! ✨🌾
+
+🐮 هل أنت مستعد تبدأ رحلتك في عالم الزراعة والمكافآت؟ 🌻
+
+🎁 انضم إلى مزرعتنا واستمتع بتجربة مميزة تجمع بين:
+
+🌱 زراعة المحاصيل والحصاد.
+🐓 تربية الحيوانات وإطعامها.
+💰 فرصة الحصول على أرباح ومكافآت يومية حسب نشاطك ونظام اللعبة.
+💵 إمكانية طلب سحب رصيدك وفق شروط السحب المتاحة.
+🏆 طوّر مزرعتك وتقدّم وافتح المزيد من المميزات!
+
+━━━━━━━━━━━━━━
+
+🎉 هدية الانضمام بانتظارك!
+
+🎟️ كود الدعوة الخاص:
+"${code}"
+
+🔗 سجّل الآن عبر رابط الدعوة:
+
+${link}
+━━━━━━━━━━━━━━
+
+🚀 لا تنتظر، ابدأ رحلتك اليوم!
+
+🌾 ازرع محاصيلك
+🐄 اعتنِ بحيواناتك
+💰 تابع مكافآتك اليومية
+💵 واستفد من إمكانية السحب وفق الشروط.
+
+💚 مزرعتك، إنجازك، ورحلتك نحو النجاح!
+
+🌻 أهلاً بك بين عائلة المزارعين! 🌻`;
     try {
       if (Platform.OS !== "web") { await Share.share({ message: text }); return; }
       if (typeof navigator !== "undefined" && (navigator as any).share) { await (navigator as any).share({ text }); return; }
       await navigator.clipboard?.writeText(text);
-      show("تم نسخ الرابط. الصقه في أي تطبيق لإرساله ✅");
+      show("تم نسخ رسالة الدعوة. الصقها في أي تطبيق لإرسالها ✅");
     } catch (e: any) { if (e?.name !== "AbortError") show("تعذرت المشاركة"); }
   }, [link, code, show]);
 
@@ -178,8 +209,8 @@ export default function ReferralScreen() {
         <Image source={A.trophy} style={px("trophy")} resizeMode="contain" />
 
         {/* الأزرار */}
-        <Pressable onPress={() => share(false)} style={px("btnShare")} accessibilityLabel="مشاركة الرابط"><Image source={A.btnShare} style={{ width: "100%", height: "100%" }} resizeMode="contain" /></Pressable>
-        <Pressable onPress={() => share(true)} style={px("btnInvite")} accessibilityLabel="دعوة الآن"><Image source={A.btnInvite} style={{ width: "100%", height: "100%" }} resizeMode="contain" /></Pressable>
+        <Pressable onPress={() => share()} style={px("btnShare")} accessibilityLabel="مشاركة الرابط"><Image source={A.btnShare} style={{ width: "100%", height: "100%" }} resizeMode="contain" /></Pressable>
+        <Pressable onPress={() => share()} style={px("btnInvite")} accessibilityLabel="دعوة الآن"><Image source={A.btnInvite} style={{ width: "100%", height: "100%" }} resizeMode="contain" /></Pressable>
         <Image source={A.daisyC} style={px("daisyC")} resizeMode="contain" pointerEvents="none" />
         <Image source={A.daisyD} style={px("daisyD")} resizeMode="contain" pointerEvents="none" />
 
