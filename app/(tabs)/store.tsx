@@ -12,6 +12,7 @@
  *  فلا يوجد أي تمرير للصفحة نفسها ولا للمزرعة التي خلف المتجر.
  *  شريط التنقل السفلي هو شريط التبويبات (Tabs) وهو خارج هذه الشاشة فيبقى ثابتاً.
  */
+import { playPurchase } from "@/lib/sound";
 import React, { useCallback, useMemo, useState } from "react";
 import { ActivityIndicator, Image, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useFocusEffect, useRouter } from "expo-router";
@@ -192,6 +193,7 @@ export default function FarmStore() {
 
   const buy = trpc.farm.buyAnimal.useMutation({
     onSuccess: async () => {
+      if (confirmItem) playPurchase(confirmItem.animalType);
       await Promise.all([utils.farm.state.invalidate(), utils.wallet.balances.invalidate(), utils.wallet.transactions.invalidate()]);
       setConfirmItem(null);
       setNotice({ ok: true, title: "تم الشراء", text: "تمت إضافة الحيوان إلى مزرعتك وبدأ مؤقت الإنتاج." });
