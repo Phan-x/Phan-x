@@ -1,6 +1,7 @@
 import { Image, Pressable, ScrollView, StyleSheet, View, useWindowDimensions, type ImageSourcePropType } from "react-native";
 import { useRouter, type Href } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { SoundSettingsPanel } from "@/components/sound-settings";
 
 /**
  * صفحة الإعدادات (تصميم المزرعة).
@@ -125,6 +126,7 @@ export default function SettingsScreen() {
             </Pressable>
           ))}
         </View>
+        <SoundSettingsPanel width={stageW} />
       </ScrollView>
     </View>
   );
