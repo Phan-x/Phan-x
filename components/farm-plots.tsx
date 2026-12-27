@@ -1,6 +1,8 @@
 import React from "react";
 import { Image, Pressable, Text, View } from "react-native";
 
+import { BEDS } from "@/constants/farm-world";
+
 /** أراضي المزرعة على الخريطة الكبيرة + أزرار البذور والحصاد.
  *  كل أرض مستقلة: موقعها ونوع محصولها ووقت زراعتها ونضجها تأتي من قاعدة البيانات (farm_plots). */
 
@@ -17,19 +19,50 @@ export const CROP_ICON: Record<CropKey, any> = {
 export const ICON_SEEDS = require("../assets/farm/plots/icon_seeds.png");
 export const ICON_SICKLE = require("../assets/farm/plots/icon_sickle.png");
 
-const SOIL = require("../assets/farm/plots/soil.png");
-const ART: Record<CropKey, any[]> = {
-  wheat: [require("../assets/farm/plots/wheat_0.png"), require("../assets/farm/plots/wheat_1.png"), require("../assets/farm/plots/wheat_2.png"), require("../assets/farm/plots/wheat_3.png"), require("../assets/farm/plots/wheat_4.png")],
-  corn: [require("../assets/farm/plots/corn_0.png"), require("../assets/farm/plots/corn_1.png"), require("../assets/farm/plots/corn_2.png"), require("../assets/farm/plots/corn_3.png"), require("../assets/farm/plots/corn_4.png")],
-  tomato: [require("../assets/farm/plots/tomato_0.png"), require("../assets/farm/plots/tomato_1.png"), require("../assets/farm/plots/tomato_2.png"), require("../assets/farm/plots/tomato_3.png"), require("../assets/farm/plots/tomato_4.png")],
-  potato: [require("../assets/farm/plots/potato_0.png"), require("../assets/farm/plots/potato_1.png"), require("../assets/farm/plots/potato_2.png"), require("../assets/farm/plots/potato_3.png"), require("../assets/farm/plots/potato_4.png")],
-  lettuce: [require("../assets/farm/plots/lettuce_0.png"), require("../assets/farm/plots/lettuce_1.png"), require("../assets/farm/plots/lettuce_2.png"), require("../assets/farm/plots/lettuce_3.png"), require("../assets/farm/plots/lettuce_4.png")],
+/** نبتة واحدة لكل محصول ومرحلة (تُرصّ داخل الحوض المرسوم على الخريطة) */
+const PLANTS: Record<CropKey, { src: any; w: number; h: number }[]> = {
+  wheat: [
+    { src: require("../assets/farm/crops/wheat_0.png"), w: 11, h: 5 },
+    { src: require("../assets/farm/crops/wheat_1.png"), w: 14, h: 10 },
+    { src: require("../assets/farm/crops/wheat_2.png"), w: 21, h: 19 },
+    { src: require("../assets/farm/crops/wheat_3.png"), w: 36, h: 54 },
+    { src: require("../assets/farm/crops/wheat_4.png"), w: 39, h: 71 },
+  ],
+  corn: [
+    { src: require("../assets/farm/crops/corn_0.png"), w: 11, h: 6 },
+    { src: require("../assets/farm/crops/corn_1.png"), w: 12, h: 11 },
+    { src: require("../assets/farm/crops/corn_2.png"), w: 29, h: 37 },
+    { src: require("../assets/farm/crops/corn_3.png"), w: 54, h: 80 },
+    { src: require("../assets/farm/crops/corn_4.png"), w: 63, h: 98 },
+  ],
+  tomato: [
+    { src: require("../assets/farm/crops/tomato_0.png"), w: 11, h: 7 },
+    { src: require("../assets/farm/crops/tomato_1.png"), w: 14, h: 13 },
+    { src: require("../assets/farm/crops/tomato_2.png"), w: 32, h: 28 },
+    { src: require("../assets/farm/crops/tomato_3.png"), w: 44, h: 50 },
+    { src: require("../assets/farm/crops/tomato_4.png"), w: 51, h: 58 },
+  ],
+  potato: [
+    { src: require("../assets/farm/crops/potato_0.png"), w: 11, h: 6 },
+    { src: require("../assets/farm/crops/potato_1.png"), w: 14, h: 11 },
+    { src: require("../assets/farm/crops/potato_2.png"), w: 32, h: 23 },
+    { src: require("../assets/farm/crops/potato_3.png"), w: 45, h: 36 },
+    { src: require("../assets/farm/crops/potato_4.png"), w: 42, h: 41 },
+  ],
+  lettuce: [
+    { src: require("../assets/farm/crops/lettuce_0.png"), w: 10, h: 6 },
+    { src: require("../assets/farm/crops/lettuce_1.png"), w: 14, h: 7 },
+    { src: require("../assets/farm/crops/lettuce_2.png"), w: 22, h: 12 },
+    { src: require("../assets/farm/crops/lettuce_3.png"), w: 32, h: 18 },
+    { src: require("../assets/farm/crops/lettuce_4.png"), w: 40, h: 22 },
+  ],
 };
-
-/** أبعاد صورة الأرض (بكسل) ونقطة مركز المعين داخلها */
-const IMG_W = 389, IMG_H = 264, CX = 189, CY = 154;
-/** مقياس الأرض على الخريطة (بوحدات إحداثيات العالم) */
-const K = 1.2;
+/** تكبير النبتة على الخريطة */
+const PLANT_K = 1.7;
+const COLS = 3, ROWS = 6;
+const lerp = (a: readonly number[], b: readonly number[], t: number) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+/** نقطة داخل الحوض: u عرضاً (0..1) و v من الخلف إلى الأمام (0..1) */
+const bedPoint = (q: ReadonlyArray<readonly number[]>, u: number, v: number) => lerp(lerp(q[0], q[1], u), lerp(q[3], q[2], u), v);
 
 export type PlotData = {
   id: number; plotIndex: number; x: number; y: number;
@@ -56,22 +89,34 @@ export const PlotsLayer = React.memo(function PlotsLayer({ plots, sc, now, plant
   return (
     <>
       {plots.map((p) => {
+        const bed = BEDS[p.plotIndex];
+        if (!bed) return null;
         const info = plotProgress(p, now);
-        const src = info.empty ? SOIL : ART[p.cropType as CropKey][info.stage];
-        const left = (p.x - CX * K) * sc, top = (p.y - CY * K) * sc;
+        const plant = info.empty ? null : PLANTS[p.cropType as CropKey][info.stage];
         const label = info.empty
-          ? (planting ? "اضغط للزراعة" : null)
+          ? (planting ? "ازرع +" : null)
           : info.ready ? "جاهز ✓" : fmtLeft(new Date(p.readyAt as string).getTime() - now);
+        const [cx, cy] = bedPoint(bed, 0.5, 0.5);
+        const press = () => onPlotPress(p);
+        // منطقة اللمس: مربعات على طول الحوض المائل حتى لا تتداخل الأحواض المتجاورة
+        const hit = Math.hypot(bed[1][0] - bed[0][0], bed[1][1] - bed[0][1]) * 0.8;
         return (
-          <Pressable key={p.id} onPress={() => onPlotPress(p)} accessibilityLabel={`أرض ${p.plotIndex + 1}`}
-            style={{ position: "absolute", left, top, width: IMG_W * K * sc, height: IMG_H * K * sc, zIndex: Math.round(p.y) }}>
-            <Image source={src} resizeMode="stretch" style={{ width: "100%", height: "100%" }} />
+          <React.Fragment key={p.id}>
+            {plant ? Array.from({ length: COLS * ROWS }, (_, n) => {
+              const [x, y] = bedPoint(bed, ((n % COLS) + 0.5) / COLS, (Math.floor(n / COLS) + 0.7) / ROWS);
+              const w = plant.w * PLANT_K, h = plant.h * PLANT_K;
+              return <Image key={n} source={plant.src} resizeMode="stretch" style={{ position: "absolute", left: (x - w / 2) * sc, top: (y - h) * sc, width: w * sc, height: h * sc, zIndex: Math.round(y) }} />;
+            }) : null}
+            {[0.1, 0.3, 0.5, 0.7, 0.9].map((v) => {
+              const [x, y] = bedPoint(bed, 0.5, v);
+              return <Pressable key={v} onPress={press} accessibilityLabel={`أرض ${p.plotIndex + 1}`} style={{ position: "absolute", left: (x - hit / 2) * sc, top: (y - hit / 4) * sc, width: hit * sc, height: (hit / 2) * sc, zIndex: 8000 }} />;
+            })}
             {label ? (
-              <View pointerEvents="none" style={{ position: "absolute", left: 0, right: 0, top: (CY * K + 52) * sc, alignItems: "center" }}>
-                <Text style={{ fontSize: Math.max(9, 17 * K * sc), fontWeight: "900", color: info.ready ? "#fff" : "#4A2C12", backgroundColor: info.ready ? "#2E9E3E" : "rgba(255,243,214,0.92)", paddingHorizontal: 7 * sc, paddingVertical: 1, borderRadius: 10, overflow: "hidden", borderWidth: 1, borderColor: info.ready ? "#1B6B28" : "#C8923A" }}>{label}</Text>
+              <View pointerEvents="none" style={{ position: "absolute", left: cx * sc - 40, top: cy * sc - 8, width: 80, alignItems: "center", zIndex: 8500 }}>
+                <Text style={{ fontSize: 10, fontWeight: "900", color: info.ready ? "#fff" : "#4A2C12", backgroundColor: info.ready ? "#2E9E3E" : "rgba(255,243,214,0.92)", paddingHorizontal: 5, paddingVertical: 1, borderRadius: 9, overflow: "hidden", borderWidth: 1, borderColor: info.ready ? "#1B6B28" : "#C8923A" }}>{label}</Text>
               </View>
             ) : null}
-          </Pressable>
+          </React.Fragment>
         );
       })}
     </>
