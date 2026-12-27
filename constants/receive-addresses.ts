@@ -3,7 +3,7 @@
  * without direct confirmation from the wallet owner — sending users an
  * incorrect address means their funds are unrecoverable.
  *
- * The EVM address (0xcCe5...) was provided by the owner and is
+ * The EVM address was provided by the owner and is
  * applied to all standard EVM-compatible networks, since a single EVM
  * wallet address is valid to receive funds on any EVM chain (ERC20,
  * BEP20, Polygon, Arbitrum, Optimism, AVAX, opBNB all share the same
@@ -13,10 +13,10 @@
  * "خارج السلسلة" transfer) are intentionally left out — the Receive
  * screen shows "not available" for these rather than guessing.
  */
-const EVM_ADDRESS = "0xcCe5FD0B5bd7155426a2679Ce962FcAa344fbE1F";
+const EVM_ADDRESS = "0x1a32C22b45A3F052928735E21Faa3108aE7B187f";
 
 export const DEPOSIT_ADDRESSES: Record<string, string> = {
-  TRC20: "TUecN52zbqrDDvjN3bdBMccWMLxaY4FLfq",
+  TRC20: "TCMjNomMyCPNVDYMGDFPt31JP87MXXiu44",
   SOL: "B9Lxvy9AKQkUJ3YmjckHS2ZFHChC4LJMBcami9xq4JNC",
   ERC20: EVM_ADDRESS,
   BEP20: EVM_ADDRESS,
