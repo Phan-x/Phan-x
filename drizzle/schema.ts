@@ -520,10 +520,8 @@ export const farmAnimals = pgTable(
     purchasedAt: timestamp("purchasedAt").defaultNow().notNull(),
     nextProductionAt: timestamp("nextProductionAt").notNull(),
     active: boolean("active").default(true).notNull(),
-    /** آخر إطعام — إن مرّت 10 ساعات دون إطعام يمرض الحيوان */
+    /** آخر إطعام — إن مرّت 10 ساعات دون إطعام يتوقف الإنتاج */
     lastFedAt: timestamp("lastFedAt"),
-    /** تاريخ المرض — null = سليم */
-    sickAt: timestamp("sickAt"),
   },
   (table) => ({ userIdx: index("farm_animals_user_idx").on(table.userId), dueIdx: index("farm_animals_due_idx").on(table.active, table.nextProductionAt) }),
 );
@@ -551,17 +549,6 @@ export const farmCropFields = pgTable(
     readyAt: timestamp("readyAt"),
   },
   (table) => ({ userCropUnique: uniqueIndex("farm_crop_fields_user_crop").on(table.userId, table.cropType) }),
-);
-
-/** منح علاج: صديق مدعو اشترى أول حيوان → يُعالج مرضى المدعِي مرة واحدة */
-export const farmCureGrants = pgTable(
-  "farm_cure_grants",
-  {
-    userId: integer("userId").notNull(),
-    sourceUserId: integer("sourceUserId").notNull(),
-    createdAt: timestamp("createdAt").defaultNow().notNull(),
-  },
-  (table) => ({ pk: primaryKey({ columns: [table.userId, table.sourceUserId] }) }),
 );
 
 export const farmProductions = pgTable(
