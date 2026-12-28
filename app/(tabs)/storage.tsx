@@ -318,43 +318,32 @@ export default function FarmStorage() {
                   })}
                 </View>
                 <Text style={[s.logTitle, { fontSize: f(32, 14) }]}>إطعام الحيوانات</Text>
-                <Text style={[s.cardSub, { fontSize: f(22, 11), textAlign: "right" }]}>اختر حيواناً ثم نوع الطعام. المريض لا يُشفى بالطعام — ادعُ صديقاً يشتري حيواناً.</Text>
+                <Text style={[s.cardSub, { fontSize: f(22, 11), textAlign: "right" }]}>اختر حيواناً ثم نوع الطعام. إذا مرّت 10 ساعات دون إطعام يتوقف الإنتاج.</Text>
                 {(animals as any[]).map((a) => {
                   const feedEnd = a.feedDeadline ? new Date(a.feedDeadline).getTime() : 0;
-                  const graceEnd = a.graceDeadline ? new Date(a.graceDeadline).getTime() : 0;
                   const feedRem = feedEnd > 0 ? feedEnd - Date.now() : 0;
-                  const graceRem = graceEnd > 0 ? graceEnd - Date.now() : 0;
-                  const inGrace = !a.isSick && a.needsFeed && graceRem > 0;
-                  const statusIcon = a.isSick ? "🤒" : inGrace ? "🍽️⏱" : a.needsFeed ? "🍽️" : "✅";
-                  const statusHint = a.isSick
-                    ? "مريض — ادعُ صديقاً"
-                    : inGrace
-                    ? `مهلة ${Math.max(0, Math.ceil(graceRem / 60000))} د قبل المرض`
-                    : a.needsFeed
-                    ? "جائع — أطعم الآن"
+                  const statusIcon = a.needsFeed ? "🍽️" : "✅";
+                  const statusHint = a.needsFeed
+                    ? "متوقف — أطعم الآن"
                     : feedRem > 0
                     ? `إطعام بعد ${Math.floor(feedRem / 3600000)}س ${Math.floor((feedRem % 3600000) / 60000)}د`
                     : "مطعَم";
                   return (
-                  <View key={a.id} style={[s.logRow, { borderRadius: f(16, 8), flexWrap: "wrap", borderColor: inGrace ? "#FF9800" : undefined, borderWidth: inGrace ? 1.5 : 0 }]}>
+                  <View key={a.id} style={[s.logRow, { borderRadius: f(16, 8), flexWrap: "wrap", borderColor: a.needsFeed ? "#FF9800" : undefined, borderWidth: a.needsFeed ? 1.5 : 0 }]}>
                     <Text style={[s.logName, { fontSize: f(26, 12) }]}>{a.displayName} {statusIcon}</Text>
-                    <Text style={{ color: a.isSick || inGrace ? "#C62828" : "#5A4A2A", fontWeight: "700", fontSize: f(18, 10), marginLeft: 6 }}>{statusHint}</Text>
+                    <Text style={{ color: a.needsFeed ? "#C62828" : "#5A4A2A", fontWeight: "700", fontSize: f(18, 10), marginLeft: 6 }}>{statusHint}</Text>
                     <View style={{ flex: 1 }} />
-                    {a.isSick ? (
-                      <Text style={{ color: "#C62828", fontWeight: "800", fontSize: f(22, 11) }}>مريض — ادعُ صديقاً</Text>
-                    ) : (
-                      cropStock.filter((c: any) => c.quantity > 0).map((c: any) => (
+                    {cropStock.filter((c: any) => c.quantity > 0).map((c: any) => (
                         <Pressable
                           key={c.cropType}
                           disabled={feed.isPending}
                           onPress={() => feed.mutate({ animalId: a.id, cropType: c.cropType })}
-                          style={[s.sellBtn, { borderRadius: 10, paddingVertical: 6, paddingHorizontal: 8, marginLeft: 4, backgroundColor: inGrace ? "#FF9800" : undefined }]}
+                          style={[s.sellBtn, { borderRadius: 10, paddingVertical: 6, paddingHorizontal: 8, marginLeft: 4, backgroundColor: a.needsFeed ? "#FF9800" : undefined }]}
                         >
                           <Text style={[s.sellBtnText, { fontSize: f(20, 10) }]}>إطعام {c.cropName}</Text>
                         </Pressable>
-                      ))
-                    )}
-                    {!a.isSick && cropStock.every((c: any) => c.quantity <= 0) ? (
+                      ))}
+                    {cropStock.every((c: any) => c.quantity <= 0) ? (
                       <Text style={{ color: "#8A7A58", fontSize: f(20, 10) }}>لا طعام — احصد من الأراضي</Text>
                     ) : null}
                   </View>
