@@ -24,7 +24,6 @@ import {
   farmAnimals,
   farmCropFields,
   farmCropStock,
-  farmCureGrants,
   farmProductions,
   notificationReads,
   notifications,
@@ -2871,8 +2870,6 @@ export const COINS_PER_USDT = 100n; // سعر ثابت: 1 USDT = 100 عملة م
 const FARM_CYCLE_MS = 24 * 60 * 60 * 1000;
 /** دورة الإطعام: 10 ساعات */
 const FEED_CYCLE_MS = 10 * 60 * 60 * 1000;
-/** مهلة إضافية قبل المرض بعد انتهاء دورة الإطعام: 30 دقيقة */
-const FEED_GRACE_MS = 30 * 60 * 1000;
 /** دورة نمو المحاصيل: 10 ساعات */
 const CROP_GROW_MS = 10 * 60 * 60 * 1000;
 /** كمية المحصول عند الحصاد */
@@ -2967,9 +2964,8 @@ const FARM_DDL: string[] = [
   `CREATE UNIQUE INDEX IF NOT EXISTS farm_one_pending_product_per_animal ON farm_productions ("animalId") WHERE "collectedAt" IS NULL`,
   `ALTER TABLE farm_productions ADD COLUMN IF NOT EXISTS "soldAt" TIMESTAMP`,
   // البيع يدوي فقط من المخزن — لا يُضبط soldAt تلقائياً عند الجمع أو عند تحميل الحالة
-  // إطعام / مرض الحيوانات
+  // إطعام الحيوانات
   `ALTER TABLE farm_animals ADD COLUMN IF NOT EXISTS "lastFedAt" TIMESTAMP`,
-  `ALTER TABLE farm_animals ADD COLUMN IF NOT EXISTS "sickAt" TIMESTAMP`,
   `UPDATE farm_animals SET "lastFedAt" = "purchasedAt" WHERE "lastFedAt" IS NULL`,
   // محاصيل: مخزون + حقول زراعة
   `CREATE TABLE IF NOT EXISTS farm_crop_stock (id SERIAL PRIMARY KEY, "userId" INTEGER NOT NULL, "cropType" VARCHAR(32) NOT NULL, quantity INTEGER NOT NULL DEFAULT 0, UNIQUE ("userId", "cropType"))`,
@@ -2979,8 +2975,6 @@ const FARM_DDL: string[] = [
   // أراضٍ مستقلة على الخريطة: لكل قطعة موقع ومحصول ووقت زراعة ونضج ومرحلة
   `CREATE TABLE IF NOT EXISTS farm_plots (id SERIAL PRIMARY KEY, "userId" INTEGER NOT NULL, "plotIndex" INTEGER NOT NULL, x INTEGER NOT NULL, y INTEGER NOT NULL, "cropType" VARCHAR(32), "plantedAt" TIMESTAMP, "readyAt" TIMESTAMP, stage INTEGER NOT NULL DEFAULT 0, state VARCHAR(12) NOT NULL DEFAULT 'empty', UNIQUE ("userId", "plotIndex"))`,
   `CREATE INDEX IF NOT EXISTS farm_plots_user_idx ON farm_plots ("userId")`,
-  // علاج بالإحالة: صديق مدعو اشترى أول حيوان → يُعالج مرضى المدعو (مرة واحدة لكل صديق)
-  `CREATE TABLE IF NOT EXISTS farm_cure_grants ("userId" INTEGER NOT NULL, "sourceUserId" INTEGER NOT NULL, "createdAt" TIMESTAMP NOT NULL DEFAULT NOW(), PRIMARY KEY ("userId", "sourceUserId"))`,
   `INSERT INTO farm_animal_catalog ("animalKey", "animalType", tier, "displayName", "productType", "productName", price, "dailyRate") VALUES
    ('chicken_1','chicken',1,'الدجاجة الأولى','egg','بيضة',50,0.035),
    ('chicken_2','chicken',2,'الدجاجة الثانية','egg','بيضة',75,0.035),
@@ -3115,6 +3109,20 @@ async function syncUserPlots(tx: any, userId: number, now: Date) {
   return out;
 }
 
+/**
+ * ينشئ المنتج المستحق: حلّ موعده والحيوان ما زال مطعَماً (خلال 10 ساعات من آخر إطعام).
+ * يُحتسب حتى لو لم يفتح اللاعب المزرعة إلا لاحقاً.
+ */
+async function createDueProduction(tx: any, animal: typeof farmAnimals.$inferSelect, now: Date) {
+  const lastFed = animal.lastFedAt ? new Date(animal.lastFedAt).getTime() : 0;
+  const dueAt = animal.nextProductionAt.getTime();
+  if (!lastFed || dueAt > now.getTime() || dueAt > lastFed + FEED_CYCLE_MS) return;
+  const pending = await tx.select({ id: farmProductions.id }).from(farmProductions).where(and(eq(farmProductions.animalId, animal.id), sql`${farmProductions.collectedAt} IS NULL`)).limit(1);
+  if (pending.length) return;
+  const amount = multiplyDecimalsTo8(animal.purchasePrice, animal.dailyRate);
+  await tx.insert(farmProductions).values({ userId: animal.userId, animalId: animal.id, productType: animal.productType, productName: animal.productName, amount, producedAt: now }).onConflictDoNothing();
+}
+
 export async function getFarmState(userId: number) {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
@@ -3124,23 +3132,7 @@ export async function getFarmState(userId: number) {
     await ensureUserCropRows(tx, userId);
     await ensureUserPlots(tx, userId);
     const owned = await tx.select().from(farmAnimals).where(and(eq(farmAnimals.userId, userId), eq(farmAnimals.active, true)));
-    for (const animal of owned) {
-      const lastFed = animal.lastFedAt ? new Date(animal.lastFedAt).getTime() : 0;
-      const isSick = !!animal.sickAt;
-      // مرض تلقائي فقط بعد انتهاء دورة الإطعام (10س) + مهلة السماح (30د)
-      if (!isSick && lastFed > 0 && now.getTime() - lastFed >= FEED_CYCLE_MS + FEED_GRACE_MS) {
-        await tx.update(farmAnimals).set({ sickAt: now }).where(eq(farmAnimals.id, animal.id));
-        continue; // مريض → لا إنتاج
-      }
-      if (isSick) continue;
-      // لا إنتاج إن لم يُطعم خلال النافذة الحالية (بعد 10 ساعات يتوقف الإنتاج حتى الإطعام)
-      if (!lastFed || now.getTime() - lastFed >= FEED_CYCLE_MS) continue;
-      if (animal.nextProductionAt.getTime() > now.getTime()) continue;
-      const pending = await tx.select({ id: farmProductions.id }).from(farmProductions).where(and(eq(farmProductions.animalId, animal.id), sql`${farmProductions.collectedAt} IS NULL`)).limit(1);
-      if (pending.length) continue;
-      const amount = multiplyDecimalsTo8(animal.purchasePrice, animal.dailyRate);
-      await tx.insert(farmProductions).values({ userId, animalId: animal.id, productType: animal.productType, productName: animal.productName, amount, producedAt: now }).onConflictDoNothing();
-    }
+    for (const animal of owned) await createDueProduction(tx, animal, now);
   });
   const plotsView = await db.transaction((tx) => syncUserPlots(tx, userId, now));
   const [catalog, animals, productions, balances, cropStock, cropFields] = await Promise.all([
@@ -3153,28 +3145,17 @@ export async function getFarmState(userId: number) {
   ]);
   const animalsView = animals.map((a) => {
     const lastFed = a.lastFedAt ? new Date(a.lastFedAt).getTime() : 0;
-    const sick = !!a.sickAt;
     const elapsed = lastFed > 0 ? now.getTime() - lastFed : Number.POSITIVE_INFINITY;
-    // يحتاج طعاماً: انتهت دورة الـ10 ساعات وما زال ضمن مهلة الـ30 دقيقة (أو لم يُطعم أصلاً)
-    const needsFeed = !sick && elapsed >= FEED_CYCLE_MS;
-    // ضمن مهلة السماح: بعد 10س وقبل 10س+30د
-    const inGrace = needsFeed && elapsed < FEED_CYCLE_MS + FEED_GRACE_MS;
+    // جائع: مرّت 10 ساعات دون إطعام → الإنتاج متوقف حتى يُطعم
+    const needsFeed = elapsed >= FEED_CYCLE_MS;
     const feedDeadline = lastFed ? new Date(lastFed + FEED_CYCLE_MS).toISOString() : null;
-    const graceDeadline = lastFed ? new Date(lastFed + FEED_CYCLE_MS + FEED_GRACE_MS).toISOString() : null;
-    // الوقت المتبقي حتى موعد الإطعام التالي (موجب أثناء الدورة، صفر أو سالب بعدها)
     const feedRemainingMs = lastFed ? Math.max(0, lastFed + FEED_CYCLE_MS - now.getTime()) : 0;
-    // الوقت المتبقي من مهلة السماح (موجب فقط أثناء المهلة)
-    const graceRemainingMs = inGrace ? Math.max(0, lastFed + FEED_CYCLE_MS + FEED_GRACE_MS - now.getTime()) : 0;
     return {
       ...a,
-      isSick: sick,
       needsFeed,
-      inGrace,
       feedDeadline,
-      graceDeadline,
       feedRemainingMs,
-      graceRemainingMs,
-      canProduce: !sick && lastFed > 0 && elapsed < FEED_CYCLE_MS,
+      canProduce: !needsFeed,
     };
   });
   const fieldsView = cropFields.map((f) => {
@@ -3197,32 +3178,9 @@ export async function getFarmState(userId: number) {
     productions,
     wallet: balances.find((b) => b.currency === FARM_CURRENCY)?.amount ?? "0",
     usdt: balances.find((b) => b.currency === "USDT")?.amount ?? "0",
-    crops: { stock: stockView, fields: fieldsView, plots: plotsView, growMsByType: CROP_GROW_MS_BY_TYPE, growMs: CROP_GROW_MS, feedMs: FEED_CYCLE_MS, graceMs: FEED_GRACE_MS, feedCost: FEED_COST, harvestYield: CROP_HARVEST_YIELD },
+    crops: { stock: stockView, fields: fieldsView, plots: plotsView, growMsByType: CROP_GROW_MS_BY_TYPE, growMs: CROP_GROW_MS, feedMs: FEED_CYCLE_MS, feedCost: FEED_COST, harvestYield: CROP_HARVEST_YIELD },
     now: now.toISOString(),
   };
-}
-
-/** علاج حيوانات المدعِي عند شراء الصديق المدعو لأول حيوان */
-async function cureReferrerSickAnimalsOnFirstPurchase(tx: any, buyerId: number, animalId: number) {
-  try {
-    const u = (await tx.select({ referredById: users.referredById }).from(users).where(eq(users.id, buyerId)).limit(1))[0];
-    const referrerId = u?.referredById;
-    if (!referrerId || referrerId === buyerId) return { cured: 0, reason: "no_referrer" };
-    const prior = await tx.select({ id: farmAnimals.id }).from(farmAnimals).where(and(eq(farmAnimals.userId, buyerId), sql`${farmAnimals.id} <> ${animalId}`)).limit(1);
-    if (prior.length) return { cured: 0, reason: "not_first_animal" };
-    const ins = await tx.insert(farmCureGrants).values({ userId: referrerId, sourceUserId: buyerId }).onConflictDoNothing().returning();
-    if (!ins.length) return { cured: 0, reason: "already_granted" };
-    const now = new Date();
-    const cured = await tx
-      .update(farmAnimals)
-      .set({ sickAt: null, lastFedAt: now })
-      .where(and(eq(farmAnimals.userId, referrerId), eq(farmAnimals.active, true), sql`${farmAnimals.sickAt} IS NOT NULL`))
-      .returning({ id: farmAnimals.id });
-    return { cured: cured.length, reason: "ok" };
-  } catch (e) {
-    console.error("[farm] cure grant failed:", e instanceof Error ? e.message : e);
-    return { cured: 0, reason: "error" };
-  }
 }
 
 export async function buyFarmAnimal(userId: number, catalogId: number) {
@@ -3249,14 +3207,11 @@ export async function buyFarmAnimal(userId: number, catalogId: number) {
       purchasedAt: now,
       nextProductionAt: new Date(now.getTime() + FARM_CYCLE_MS),
       lastFedAt: now,
-      sickAt: null,
     }).returning())[0];
     await tx.insert(transactions).values({ transactionId: `FBUY-${randomUUID().replace(/-/g, "")}`, userId, type: "farm_purchase", amount: item.price, currency: FARM_CURRENCY, status: "completed" });
     // عجلة الحظ: أول حيوان يشتريه صديق مدعو = دورة مجانية لصاحب رابط الدعوة
     await grantReferralSpinOnFirstAnimal(tx, { userId, animalId: animal.id });
-    // علاج حيوانات المدعِي إن كان هذا أول حيوان للصديق المدعو
-    const cure = await cureReferrerSickAnimalsOnFirstPurchase(tx, userId, animal.id);
-    return { success: true, animal, cure };
+    return { success: true, animal };
   });
 }
 
@@ -3320,7 +3275,7 @@ export async function harvestAllPlots(userId: number) {
   return db.transaction((tx) => harvestPlotsTx(tx, userId, null));
 }
 
-/** إطعام حيوان: يخصم محصولاً من المخزن ويحدّث lastFedAt. لا يعالج المرض. */
+/** إطعام حيوان: يخصم محصولاً من المخزن ويحدّث lastFedAt. بعد توقف الإنتاج يبدأ عدّاد 24 ساعة من جديد. */
 export async function feedFarmAnimal(userId: number, animalId: number, cropType: string) {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
@@ -3330,12 +3285,6 @@ export async function feedFarmAnimal(userId: number, animalId: number, cropType:
   return db.transaction(async (tx) => {
     const animal = (await tx.select().from(farmAnimals).where(and(eq(farmAnimals.id, animalId), eq(farmAnimals.userId, userId), eq(farmAnimals.active, true))).limit(1))[0];
     if (!animal) throw new TRPCError({ code: "BAD_REQUEST", message: "الحيوان غير موجود" });
-    if (animal.sickAt) {
-      throw new TRPCError({
-        code: "BAD_REQUEST",
-        message: "الحيوان مريض ولا ينفعه الطعام. ادعُ صديقاً يسجّل ويشتري حيواناً لعلاج مرضاك.",
-      });
-    }
     const stock = (await tx.select().from(farmCropStock).where(and(eq(farmCropStock.userId, userId), eq(farmCropStock.cropType, cropType))).limit(1))[0];
     if (!stock || stock.quantity < FEED_COST) {
       throw new TRPCError({ code: "BAD_REQUEST", message: `لا يوجد ${CROP_NAMES[cropType] ?? cropType} كافٍ في المخزن. ازرع واحصد أولاً.` });
@@ -3343,7 +3292,11 @@ export async function feedFarmAnimal(userId: number, animalId: number, cropType:
     await tx.update(farmCropStock).set({ quantity: sql`${farmCropStock.quantity} - ${FEED_COST}` }).where(and(eq(farmCropStock.id, stock.id), gte(farmCropStock.quantity, FEED_COST)));
     await recordMissionAction(tx, userId, "feed");
     const now = new Date();
-    await tx.update(farmAnimals).set({ lastFedAt: now }).where(eq(farmAnimals.id, animal.id));
+    const lastFed = animal.lastFedAt ? new Date(animal.lastFedAt).getTime() : 0;
+    const stopped = !lastFed || now.getTime() - lastFed >= FEED_CYCLE_MS;
+    // احفظ أي منتج استحق قبل التوقف، ثم ابدأ 24 ساعة كاملة إن كان الإنتاج متوقفاً
+    await createDueProduction(tx, animal, now);
+    await tx.update(farmAnimals).set({ lastFedAt: now, ...(stopped ? { nextProductionAt: new Date(now.getTime() + FARM_CYCLE_MS) } : {}) }).where(eq(farmAnimals.id, animal.id));
     return {
       success: true,
       animalId: animal.id,
