@@ -342,7 +342,6 @@ export default function FarmScreen() {
   const coins = Number(state.data?.wallet ?? 0);
   const usdtBal = Number(state.data?.usdt ?? 0);
   const collected = productions.length - pending.length;
-  const sickCount = animals.filter((a: any) => a.isSick).length;
   const missions = trpc.farm.missions.useQuery(undefined, { enabled: !!user, refetchInterval: 8000, refetchOnWindowFocus: true });
   useEffect(() => { if (tasksOpen) missions.refetch(); }, [tasksOpen]);
   const claim = trpc.farm.claimMission.useMutation({
@@ -386,12 +385,8 @@ export default function FarmScreen() {
         const w = c.w * sc, h = w * ((WORLD.aspect as any)[c.sprite] ?? 1);
         // حالة الإطعام: مؤقت صغير مضغوط مع إزاحة أفقية حسب الترتيب لتفادي التداخل
         const feedEnd = a.feedDeadline ? new Date(a.feedDeadline).getTime() : 0;
-        const graceEnd = a.graceDeadline ? new Date(a.graceDeadline).getTime() : (feedEnd ? feedEnd + 30 * 60 * 1000 : 0);
         const feedRem = feedEnd > 0 ? feedEnd - now : 0;
-        const graceRem = graceEnd > 0 ? graceEnd - now : 0;
-        const isSick = !!a.isSick;
-        const needsFeed = !isSick && feedRem <= 0;
-        const inGrace = needsFeed && graceRem > 0;
+        const needsFeed = feedRem <= 0;
         // إزاحة أفقية بسيطة لكل حيوان في نفس الحظيرة حتى لا تتراكب المؤقتات
         const badgeShiftX = ((i % 4) - Math.min(list.length - 1, 3) / 2) * 36;
         const badgeBase = {
@@ -406,19 +401,7 @@ export default function FarmScreen() {
           minWidth: 56,
         };
         let statusBadge: React.ReactNode = null;
-        if (isSick) {
-          statusBadge = (
-            <View style={{ ...badgeBase, backgroundColor: "rgba(255,255,255,0.95)", borderWidth: 1, borderColor: "#E57373" }}>
-              <Text style={{ fontSize: 11, fontWeight: "800", color: "#C62828" }}>🤒</Text>
-            </View>
-          );
-        } else if (inGrace) {
-          statusBadge = (
-            <View style={{ ...badgeBase, backgroundColor: "rgba(255,243,224,0.97)", borderWidth: 1, borderColor: "#FF9800", minWidth: 62 }}>
-              <Text style={{ fontSize: 8, fontWeight: "900", color: "#E65100" }}>🍽{fmtFeed(graceRem)}</Text>
-            </View>
-          );
-        } else if (needsFeed) {
+        if (needsFeed) {
           statusBadge = (
             <View style={{ ...badgeBase, backgroundColor: "rgba(255,255,255,0.95)", borderWidth: 1, borderColor: "#EF5350" }}>
               <Text style={{ fontSize: 10, fontWeight: "800", color: "#C62828" }}>🍽</Text>
@@ -431,18 +414,18 @@ export default function FarmScreen() {
             </View>
           );
         }
-        const bubble = prod && !isSick ? <View style={{ position: "absolute", left: w / 2 - 15, top: -30 }}><Bob><Pressable onPress={() => doCollect(x, y - h * 0.9 / sc, prod.id)} hitSlop={10} style={s.bubble}><ProductArt type={prod.productType} size={24} /></Pressable></Bob></View> : null;
+        const bubble = prod ? <View style={{ position: "absolute", left: w / 2 - 15, top: -30 }}><Bob><Pressable onPress={() => doCollect(x, y - h * 0.9 / sc, prod.id)} hitSlop={10} style={s.bubble}><ProductArt type={prod.productType} size={24} /></Pressable></Bob></View> : null;
         const hungry = needsFeed ? (
           <View style={{ position: "absolute", left: w / 2 - 17 + badgeShiftX, top: prod ? -92 : -62, zIndex: 20 }}><Bob>
             <Pressable onPress={() => feed(a.id)} hitSlop={8} accessibilityLabel="إطعام الحيوان" style={[s.bubble, { width: 34, height: 34, borderRadius: 17, backgroundColor: "#FFF3C4" }]}><Text style={{ fontSize: 19 }}>🌾</Text></Pressable>
           </Bob></View>
         ) : null;
-        const fed = !isSick && feedRem > 0;
+        const fed = feedRem > 0;
         const fedAt = fed && a.lastFedAt ? new Date(a.lastFedAt).getTime() : 0;
         if (key === "bee") {
           if (hungry) out.push(<View key={`f${a.id}`} style={{ position: "absolute", left: x * sc - w / 2, top: (y - 40) * sc, width: w, zIndex: 9700 }}>{hungry}</View>);
           out.push(<FlyingBee key={`a${a.id}`} cx={x} cy={y - 40} sc={sc} seed={i + 1} />);
-          if (prod && !isSick) out.push(<View key={`b${a.id}`} style={{ position: "absolute", left: x * sc - 15, top: (y - 120) * sc, zIndex: 9600 }}><Bob><Pressable onPress={() => doCollect(x, y - 120, prod.id)} hitSlop={10} style={s.bubble}><ProductArt type={prod.productType} size={24} /></Pressable></Bob></View>);
+          if (prod) out.push(<View key={`b${a.id}`} style={{ position: "absolute", left: x * sc - 15, top: (y - 120) * sc, zIndex: 9600 }}><Bob><Pressable onPress={() => doCollect(x, y - 120, prod.id)} hitSlop={10} style={s.bubble}><ProductArt type={prod.productType} size={24} /></Pressable></Bob></View>);
           if (statusBadge) out.push(<View key={`s${a.id}`} style={{ position: "absolute", left: x * sc - 24 + badgeShiftX, top: (y - 95) * sc, zIndex: 9601 }}>{statusBadge}</View>);
           return;
         }
@@ -515,12 +498,6 @@ export default function FarmScreen() {
                 <At {...G} src={IMG.token} x={1030} y={14} w={58} h={58} />
                 <Num {...G} cx={1140} value={String(animals.length)} width={70} />
                 <Plus {...G} src={IMG.plus3} x={1175} onPress={() => router.push("/(tabs)/store")} />
-                {sickCount > 0 ? (
-                  <View pointerEvents="none" style={{ position: "absolute", left: X(720), top: Y(78), width: 200 * u, alignItems: "center" }}>
-                    <Text style={{ fontSize: 16 * u, fontWeight: "900", color: "#C62828", backgroundColor: "rgba(255,255,255,0.85)", paddingHorizontal: 8 * u, borderRadius: 8 * u }}>🤒 مرضى: {sickCount} — ادعُ صديقاً للعلاج</Text>
-                  </View>
-                ) : null}
-
                 {/* المستوى */}
                 <View pointerEvents="none" style={{ position: "absolute", left: X(barX0), top: Y(32), width: (barX1 - barX0) * u, height: 46 * u, borderRadius: 23 * u, backgroundColor: "#C7C3B8", borderWidth: 2.5 * u, borderColor: "#EEF0E8", overflow: "hidden", justifyContent: "center" }}>
                   <View style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: `${Math.max(14, prog * 100)}%`, backgroundColor: "#34C4F9" }} />
