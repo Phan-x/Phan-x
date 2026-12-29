@@ -17,4 +17,4 @@ id = "f6b94c3374244577bdc2ee1fd000fe28"
 API_ALLOWED_ORIGINS = "https://cwaax.vfshj.workers.dev"
 
 [triggers]
-crons = ["0 * * * *"]
+crons = []
