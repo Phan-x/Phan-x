@@ -2,7 +2,7 @@ import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import { appRouter } from "../server/routers";
 import { createContext } from "../server/_core/context";
 import { assertServerEnvironment, configureServerEnvironment, type ServerEnvBindings } from "../server/_core/env";
-import { processDueTradePayouts, runWithDatabase } from "../server/db";
+import { runWithDatabase } from "../server/db";
 
 type Env = ServerEnvBindings & {
   HYPERDRIVE: { connectionString: string };
@@ -40,21 +40,6 @@ function json(data: unknown, status = 200, request?: Request, env?: Env) {
 }
 
 export default {
-  async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
-    configureServerEnvironment(env);
-    assertServerEnvironment();
-    // Own DB client for this cron run: never share connections with fetch requests.
-    await runWithDatabase(env.HYPERDRIVE.connectionString, async () => {
-      try {
-        const result = await processDueTradePayouts(new Date(controller.scheduledTime));
-        console.log("[Trade] scheduled payout run", result);
-      } catch (error) {
-        console.error("[Trade] scheduled payout run failed", error);
-        throw error;
-      }
-    }, ctx);
-  },
-
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     try {
       configureServerEnvironment(env);
