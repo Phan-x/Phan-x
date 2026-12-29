@@ -1,10 +1,8 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Platform } from "react-native";
 
-const CURRENCY_KEY = "cwaax_currency";
 const LOCALE_KEY = "cwaax_locale";
 
-export type CurrencyCode = "USD" | "EUR" | "GBP" | "SAR" | "AED" | "EGP";
 export type LocaleCode = "ar" | "en";
 
 async function readKey(key: string): Promise<string | null> {
@@ -21,15 +19,6 @@ async function writeKey(key: string, value: string): Promise<void> {
     return;
   }
   await AsyncStorage.setItem(key, value);
-}
-
-export async function getCurrency(): Promise<CurrencyCode> {
-  const value = await readKey(CURRENCY_KEY);
-  return (value as CurrencyCode) || "USD";
-}
-
-export async function setCurrency(code: CurrencyCode): Promise<void> {
-  await writeKey(CURRENCY_KEY, code);
 }
 
 export async function getLocale(): Promise<LocaleCode> {
