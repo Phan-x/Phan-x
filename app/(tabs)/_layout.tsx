@@ -9,7 +9,4 @@ export default function TabLayout(){const insets=useSafeAreaInsets();const botto
 <Tabs.Screen name="storage" options={{title:"المخزن",tabBarStyle:{display:"none"},tabBarIcon:({color})=><IconSymbol size={22} name="shippingbox.fill" color={color}/>}}/>
 <Tabs.Screen name="assets" options={{title:"المحفظة",tabBarStyle:{display:"none"},tabBarIcon:({color})=><IconSymbol size={22} name="wallet.fill" color={color}/>}}/>
 <Tabs.Screen name="profile" options={{title:"حسابي",tabBarStyle:{display:"none"},tabBarIcon:({color})=><IconSymbol size={22} name="person.fill" color={color}/>}}/>
-<Tabs.Screen name="messages" options={{href:null}}/>
-<Tabs.Screen name="trade" options={{href:null}}/>
-<Tabs.Screen name="predict" options={{href:null}}/>
 </Tabs>}
