@@ -17,7 +17,6 @@ const FILTERS: { key: "all" | Kind; label: string }[] = [
   { key: "all", label: "الكل" },
   { key: "deposit", label: "إيداع" },
   { key: "withdrawal", label: "سحب" },
-  { key: "trade", label: "تجارة" },
 ];
 const STATUS_LABEL: Record<string, string> = { pending: "قيد المراجعة", completed: "مكتمل", failed: "مرفوض/مرتجع" };
 
@@ -56,16 +55,15 @@ export default function TransactionsScreen() {
   const all: any[] = txs.data || [];
 
   const stats = useMemo(() => {
-    let dep = 0, wd = 0, profit = 0;
+    let dep = 0, wd = 0;
     for (const t of all) {
       if (t.status !== "completed" || t.currency !== "USDT") continue;
       const d = describe(t);
       const a = Number(t.amount) || 0;
       if (d.kind === "deposit") dep += a;
       else if (d.kind === "withdrawal") wd += a;
-      else if (d.kind === "trade" && String(t.transactionId).startsWith("TRADE-PAYOUT")) profit += a;
     }
-    return { dep, wd, profit };
+    return { dep, wd };
   }, [all]);
 
   const rows = useMemo(() => {
@@ -99,11 +97,6 @@ export default function TransactionsScreen() {
           <View style={styles.stat}>
             <Text style={styles.statLabel}>سحوبات</Text>
             <Text style={styles.statValue}>{fmt(stats.wd)}</Text>
-          </View>
-          <View style={styles.statDivider} />
-          <View style={styles.stat}>
-            <Text style={styles.statLabel}>أرباح التجارة</Text>
-            <Text style={[styles.statValue, { color: P.accent }]}>{fmt(stats.profit)}</Text>
           </View>
         </View>
         <Text style={styles.summaryNote}>القيم بعملة USDT للعمليات المكتملة</Text>
