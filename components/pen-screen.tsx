@@ -249,7 +249,7 @@ export function PenScreen({ visible, cat, onCat, onClose, onStore, onTopUp }: Pr
               // مؤقت الإطعام: من feedDeadline / graceDeadline
               const feedEnd = a.feedDeadline ? new Date(a.feedDeadline).getTime() : 0;
               const feedRem = feedEnd > 0 ? feedEnd - now : 0;
-              const needsFeed = feedRem <= 0;
+              const needsFeed = !!a.needsFeed;
               return (
                 <View key={a.id} style={[s.row, { minHeight: rowH, borderRadius: f(30, 14), backgroundColor: theme.card, borderColor: needsFeed ? "#FF9800" : theme.cardEdge, paddingHorizontal: f(18, 8), gap: f(14, 6) }]}>
                   {/* حالة الإنتاج / الإطعام (يسار) */}
@@ -285,7 +285,7 @@ export function PenScreen({ visible, cat, onCat, onClose, onStore, onTopUp }: Pr
                     ) : (
                       <View style={s.metaRow}>
                         <Text style={[s.metaText, { fontSize: f(24, 10.5) }]} numberOfLines={1}>
-                          {feedRem > 0 ? `إطعام بعد ${hms(feedRem)}` : rem > 0 ? `إنتاج بعد ${remH}س ${remM}د` : "جارٍ التحديث…"}
+                          {feedRem > 0 ? `إنتاج بعد ${hms(feedRem)}` : rem > 0 ? `إنتاج بعد ${remH}س ${remM}د` : "جارٍ التحديث…"}
                         </Text>
                         <Image source={IMG.clock} resizeMode="contain" style={{ width: f(30, 13), height: f(30, 13) }} />
                       </View>
