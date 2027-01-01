@@ -1,3 +1,4 @@
+import { useIsFocused } from "@react-navigation/native";
 /**
  * المحفظة — إعادة بناء كاملة على نمط التصميم المرجعي (assets/wallet/reference_design.png).
  *
@@ -414,9 +415,10 @@ export default function WalletScreen() {
   useWebLock();
 
   const enabled = !!user;
-  const balances = trpc.wallet.balances.useQuery(undefined, { enabled, refetchInterval: 20000, refetchOnWindowFocus: true });
-  const history = trpc.wallet.history.useQuery(undefined, { enabled, refetchInterval: 20000, refetchOnWindowFocus: true });
-  const config = trpc.wallet.config.useQuery(undefined, { enabled });
+  const screenFocused = useIsFocused();
+  const balances = trpc.wallet.balances.useQuery(undefined, { subscribed: screenFocused, enabled, refetchInterval: 60_000, refetchOnWindowFocus: true });
+  const history = trpc.wallet.history.useQuery(undefined, { subscribed: screenFocused, enabled, refetchInterval: 60_000, refetchOnWindowFocus: true });
+  const config = trpc.wallet.config.useQuery(undefined, { subscribed: screenFocused, enabled });
   const cfg = config.data;
 
   const coins = Number((balances.data ?? []).find((b: any) => b.currency === "COIN")?.amount ?? 0);
