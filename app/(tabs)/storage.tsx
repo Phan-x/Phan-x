@@ -321,7 +321,7 @@ export default function FarmStorage() {
                   })}
                 </View>
                 <Text style={[s.logTitle, { fontSize: f(32, 14) }]}>إطعام الحيوانات</Text>
-                <Text style={[s.cardSub, { fontSize: f(22, 11), textAlign: "right" }]}>اختر حيواناً ثم نوع الطعام. إذا مرّت 10 ساعات دون إطعام يتوقف الإنتاج.</Text>
+                <Text style={[s.cardSub, { fontSize: f(22, 11), textAlign: "right" }]}>اختر حيواناً ثم نوع الطعام. يجوع الحيوان بعد استلام منتجه، ويبدأ الإنتاج الجديد عند إطعامه (24 ساعة).</Text>
                 {(animals as any[]).map((a) => {
                   const feedEnd = a.feedDeadline ? new Date(a.feedDeadline).getTime() : 0;
                   const feedRem = feedEnd > 0 ? feedEnd - Date.now() : 0;
@@ -329,7 +329,7 @@ export default function FarmStorage() {
                   const statusHint = a.needsFeed
                     ? "متوقف — أطعم الآن"
                     : feedRem > 0
-                    ? `إطعام بعد ${Math.floor(feedRem / 3600000)}س ${Math.floor((feedRem % 3600000) / 60000)}د`
+                    ? `إنتاج بعد ${Math.floor(feedRem / 3600000)}س ${Math.floor((feedRem % 3600000) / 60000)}د`
                     : "مطعَم";
                   return (
                   <View key={a.id} style={[s.logRow, { borderRadius: f(16, 8), flexWrap: "wrap", borderColor: a.needsFeed ? "#FF9800" : undefined, borderWidth: a.needsFeed ? 1.5 : 0 }]}>
