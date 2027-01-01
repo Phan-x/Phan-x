@@ -388,7 +388,7 @@ export default function FarmScreen() {
         // حالة الإطعام: مؤقت صغير مضغوط مع إزاحة أفقية حسب الترتيب لتفادي التداخل
         const feedEnd = a.feedDeadline ? new Date(a.feedDeadline).getTime() : 0;
         const feedRem = feedEnd > 0 ? feedEnd - now : 0;
-        const needsFeed = feedRem <= 0;
+        const needsFeed = !!a.needsFeed;
         // إزاحة أفقية بسيطة لكل حيوان في نفس الحظيرة حتى لا تتراكب المؤقتات
         const badgeShiftX = ((i % 4) - Math.min(list.length - 1, 3) / 2) * 36;
         const badgeBase = {
@@ -422,7 +422,7 @@ export default function FarmScreen() {
             <Pressable onPress={() => feed(a.id)} hitSlop={8} accessibilityLabel="إطعام الحيوان" style={[s.bubble, { width: 34, height: 34, borderRadius: 17, backgroundColor: "#FFF3C4" }]}><Text style={{ fontSize: 19 }}>🌾</Text></Pressable>
           </Bob></View>
         ) : null;
-        const fed = feedRem > 0;
+        const fed = !needsFeed;
         const fedAt = fed && a.lastFedAt ? new Date(a.lastFedAt).getTime() : 0;
         if (key === "bee") {
           if (hungry) out.push(<View key={`f${a.id}`} style={{ position: "absolute", left: x * sc - w / 2, top: (y - 40) * sc, width: w, zIndex: 9700 }}>{hungry}</View>);
@@ -433,7 +433,7 @@ export default function FarmScreen() {
         }
         out.push(
           <View key={`a${a.id}`} style={{ position: "absolute", left: x * sc - w / 2, top: y * sc - h, width: w, height: h, zIndex: Math.round(y) }}>
-            <WalkingAnimal type={key} w={w} h={h} sc={sc} home={[x, y]} area={c.area} seed={a.id + i} fed={fed} fedAt={fedAt} food={Math.min(1, feedRem / 36000000)} onPress={() => setOpenCat(key)}>
+            <WalkingAnimal type={key} w={w} h={h} sc={sc} home={[x, y]} area={c.area} seed={a.id + i} fed={fed} fedAt={fedAt} food={Math.min(1, feedRem / 86400000)} onPress={() => setOpenCat(key)}>
               {statusBadge}
               {hungry}
               {bubble}
