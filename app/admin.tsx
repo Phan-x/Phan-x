@@ -169,9 +169,14 @@ export default function AdminScreen() {
   });
 
   const users = trpc.admin.users.useQuery(
-    { search: query || undefined },
-    { enabled: isAdmin, refetchInterval: isMutating ? false : 20000, refetchOnWindowFocus: true }
+    undefined,
+    { enabled: isAdmin, refetchInterval: isMutating ? false : 60_000, refetchOnWindowFocus: true }
   );
+
+  // البحث محلي: القائمة محمّلة كاملة، فلا طلب جديد مع كل حرف
+  const needle = (query || "").trim().toLowerCase();
+  const visibleUsers = ((users.data ?? []) as any[]).filter((u) =>
+    !needle || [u.name, u.username, u.email, u.openId].some((v) => String(v ?? "").toLowerCase().includes(needle)));
 
   const deposits = trpc.admin.deposits.useQuery(undefined, {
     enabled: isAdmin,
@@ -452,8 +457,8 @@ export default function AdminScreen() {
               />
             </View>
             <Card>
-              {(users.data || []).length ? (
-                (users.data as any[]).map((u) => (
+              {visibleUsers.length ? (
+                visibleUsers.map((u) => (
                   <UserRow key={u.id} user={u} onPress={() => setSelectedUserId(u.id)} />
                 ))
               ) : (
