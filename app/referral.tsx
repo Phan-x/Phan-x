@@ -1,3 +1,4 @@
+import { useIsFocused } from "@react-navigation/native";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Image, Platform, Pressable, ScrollView, Share, Text as RNText, View, useWindowDimensions } from "react-native";
 import { useRouter } from "expo-router";
@@ -66,7 +67,8 @@ export default function ReferralScreen() {
   const s = useMemo(() => scaleStyles(RAW, sc, 7), [sc]);
   const px = (k: string) => { const b = L[k]; return { position: "absolute" as const, left: b[0] * sc, top: b[1] * sc, width: b[2] * sc, height: b[3] * sc }; };
 
-  const stats = trpc.wallet.referralStats.useQuery(undefined, { enabled: !!user, refetchOnWindowFocus: true, refetchInterval: 30000 });
+  const screenFocused = useIsFocused();
+  const stats = trpc.wallet.referralStats.useQuery(undefined, { subscribed: screenFocused, enabled: !!user, refetchOnWindowFocus: true, refetchInterval: 120_000 });
   const [toast, setToast] = useState<string | null>(null);
   const timer = useRef<any>(null);
   useEffect(() => { if (!loading && !user) router.replace("/login" as never); }, [loading, user, router]);
