@@ -1,3 +1,5 @@
+import { nextFarmRefetch } from "@/lib/farm-refetch";
+import { useIsFocused } from "@react-navigation/native";
 /**
  * «ملفي الشخصي» — صفحة الملف الشخصي الجديدة للمزرعة.
  * تحلّ محل صفحة الأمان القديمة وتُفتح من زر صورة الولد في شاشة المزرعة.
@@ -209,9 +211,10 @@ export default function ProfileScreen() {
   const utils = trpc.useUtils();
   const { width } = useWindowDimensions();
 
-  const farmQ = trpc.farm.state.useQuery(undefined, { enabled: !!user, refetchInterval: 15000 });
-  const balQ = trpc.wallet.balances.useQuery(undefined, { enabled: !!user, refetchInterval: 30000 });
-  const notifQ = trpc.notifications.list.useQuery(undefined, { enabled: !!user, refetchInterval: 30000 });
+  const screenFocused = useIsFocused();
+  const farmQ = trpc.farm.state.useQuery(undefined, { subscribed: screenFocused, enabled: !!user, refetchInterval: (q) => nextFarmRefetch(q.state.data) });
+  const balQ = trpc.wallet.balances.useQuery(undefined, { subscribed: screenFocused, enabled: !!user, refetchInterval: 120_000 });
+  const notifQ = trpc.notifications.list.useQuery(undefined, { subscribed: screenFocused, enabled: !!user, refetchInterval: 120_000 });
   const [profile, setProfile] = useState<LocalProfile>(DEFAULT_LOCAL_PROFILE);
   const [busy, setBusy] = useState(false);
   useEffect(() => { let on = true; getLocalProfile(user?.id).then((p) => { if (on) setProfile(p); }); return () => { on = false; }; }, [user?.id]);
