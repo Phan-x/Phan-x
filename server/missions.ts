@@ -8,9 +8,12 @@ export const REWARDS = { starter: 500, invite5: 1000 } as const;
 export type MissionKey = keyof typeof REWARDS;
 const INVITES = 5;
 
+let missionSchemaReady = false;
 export async function ensureMissionSchema(db: any) {
+  if (missionSchemaReady) return;
   await db.execute(sql`CREATE TABLE IF NOT EXISTS farm_mission_claims ("userId" INTEGER NOT NULL, mission VARCHAR(32) NOT NULL, "claimedAt" TIMESTAMP NOT NULL DEFAULT NOW(), PRIMARY KEY ("userId", mission))`);
   await db.execute(sql`CREATE TABLE IF NOT EXISTS farm_mission_actions ("userId" INTEGER NOT NULL, action VARCHAR(16) NOT NULL, "doneAt" TIMESTAMP NOT NULL DEFAULT NOW(), PRIMARY KEY ("userId", action))`);
+  missionSchemaReady = true;
 }
 
 /** يُستدعى داخل معاملة الإطعام/الزراعة الناجحة. */
@@ -28,16 +31,18 @@ async function prepare() {
 }
 
 async function progress(q: any, userId: number) {
-  const one = async (query: any) => Number(rowsOf(await q.execute(query))[0]?.c ?? 0);
-  const claims = rowsOf(await q.execute(sql`SELECT mission FROM farm_mission_claims WHERE "userId" = ${userId}`)).map((r: any) => r.mission);
-  const animals = await one(sql`SELECT COUNT(*)::int AS c FROM farm_animals WHERE "userId" = ${userId}`);
-  const collected = await one(sql`SELECT COUNT(*)::int AS c FROM farm_productions WHERE "userId" = ${userId} AND "animalId" > 0 AND "collectedAt" IS NOT NULL`);
-  // الإطعام والزراعة يُحتسبان بعد استلام مكافأة المجموعة الأولى
-  const actions = rowsOf(await q.execute(sql`SELECT a.action FROM farm_mission_actions a JOIN farm_mission_claims c ON c."userId" = a."userId" AND c.mission = 'starter'
-    WHERE a."userId" = ${userId} AND a."doneAt" >= c."claimedAt"`)).map((r: any) => r.action);
-  // صديق مسجَّل برابط الدعوة، غير محظور، واشترى حيواناً واحداً على الأقل
-  const invites = await one(sql`SELECT COUNT(*)::int AS c FROM users u WHERE u."referredById" = ${userId} AND u.id <> ${userId} AND u."isBanned" IS NOT TRUE
-    AND EXISTS (SELECT 1 FROM farm_animals f WHERE f."userId" = u.id)`);
+  // استعلام واحد بدل خمسة. الإطعام والزراعة يُحتسبان بعد استلام مكافأة المجموعة الأولى
+  const r = rowsOf(await q.execute(sql`SELECT
+    ARRAY_TO_STRING(ARRAY(SELECT mission FROM farm_mission_claims WHERE "userId" = ${userId}), ',') AS claims,
+    (SELECT COUNT(*)::int FROM farm_animals WHERE "userId" = ${userId}) AS animals,
+    (SELECT COUNT(*)::int FROM farm_productions WHERE "userId" = ${userId} AND "animalId" > 0 AND "collectedAt" IS NOT NULL) AS collected,
+    ARRAY_TO_STRING(ARRAY(SELECT a.action FROM farm_mission_actions a JOIN farm_mission_claims c ON c."userId" = a."userId" AND c.mission = 'starter'
+      WHERE a."userId" = ${userId} AND a."doneAt" >= c."claimedAt"), ',') AS actions,
+    (SELECT COUNT(*)::int FROM users u WHERE u."referredById" = ${userId} AND u.id <> ${userId} AND u."isBanned" IS NOT TRUE
+      AND EXISTS (SELECT 1 FROM farm_animals f WHERE f."userId" = u.id)) AS invites`))[0];
+  const claims = String(r?.claims ?? "").split(",");
+  const actions = String(r?.actions ?? "").split(",");
+  const animals = Number(r?.animals ?? 0), collected = Number(r?.collected ?? 0), invites = Number(r?.invites ?? 0);
   return {
     starterClaimed: claims.includes("starter"),
     inviteClaimed: claims.includes("invite5"),
