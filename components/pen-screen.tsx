@@ -1,3 +1,4 @@
+import { nextFarmRefetch } from "@/lib/farm-refetch";
 /**
  * واجهة الحظائر (دجاج/أغنام/ماعز/أبقار/خنازير/نحل) بتصميم موحّد وألوان خاصة بكل نوع.
  *
@@ -92,8 +93,8 @@ export function PenScreen({ visible, cat, onCat, onClose, onStore, onTopUp }: Pr
   const utils = trpc.useUtils();
   useWebLock(visible);
 
-  const state = trpc.farm.state.useQuery(undefined, { enabled: !!user && visible, refetchInterval: visible ? 8000 : false, refetchOnWindowFocus: true });
-  const balances = trpc.wallet.balances.useQuery(undefined, { enabled: !!user && visible, refetchInterval: 30000 });
+  const state = trpc.farm.state.useQuery(undefined, { enabled: !!user && visible, refetchInterval: visible ? (q) => nextFarmRefetch(q.state.data) : false, subscribed: visible, refetchOnWindowFocus: true });
+  const balances = trpc.wallet.balances.useQuery(undefined, { enabled: !!user && visible, subscribed: visible, refetchInterval: 120_000 });
 
   const [box, setBox] = useState({ w: 800, h: 500 });
   const [now, setNow] = useState(Date.now());
