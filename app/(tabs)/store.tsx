@@ -1,3 +1,4 @@
+import { useIsFocused } from "@react-navigation/native";
 /**
  * متجر المزرعة (إعادة تصميم كاملة).
  *
@@ -179,9 +180,10 @@ export default function FarmStore() {
   const utils = trpc.useUtils();
   useShopWebLock();
 
-  const catalog = trpc.farm.catalog.useQuery(undefined, { enabled: !!user });
-  const state = trpc.farm.state.useQuery(undefined, { enabled: !!user });
-  const balances = trpc.wallet.balances.useQuery(undefined, { enabled: !!user, refetchInterval: 30000 });
+  const screenFocused = useIsFocused();
+  const catalog = trpc.farm.catalog.useQuery(undefined, { subscribed: screenFocused, enabled: !!user });
+  const state = trpc.farm.state.useQuery(undefined, { subscribed: screenFocused, enabled: !!user });
+  const balances = trpc.wallet.balances.useQuery(undefined, { subscribed: screenFocused, enabled: !!user, refetchInterval: 120_000 });
 
   // نافذة التأكيد والنتيجة داخل التطبيق: Alert.alert لا يعمل على الويب فكان زر "شراء" لا يفعل شيئاً
   const [confirmItem, setConfirmItem] = useState<any | null>(null);
