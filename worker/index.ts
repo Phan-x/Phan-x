@@ -3,8 +3,9 @@ import { appRouter } from "../server/routers";
 import { createContext } from "../server/_core/context";
 import { assertServerEnvironment, configureServerEnvironment, type ServerEnvBindings } from "../server/_core/env";
 import { runWithDatabase } from "../server/db";
+import { rateLimit, type RateEnv } from "./rate-limit";
 
-type Env = ServerEnvBindings & {
+type Env = ServerEnvBindings & RateEnv & {
   HYPERDRIVE: { connectionString: string };
   ASSETS: Fetcher;
   API_ALLOWED_ORIGINS?: string;
@@ -42,6 +43,12 @@ function json(data: unknown, status = 200, request?: Request, env?: Env) {
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     try {
+      const limited = await rateLimit(request, env);
+      if (limited) return withCors(limited, request, env);
+      // الملفات الثابتة وفحص الصحة لا تحتاج اتصال قاعدة بيانات
+      const { pathname } = new URL(request.url);
+      if (!pathname.startsWith("/api/")) return await env.ASSETS.fetch(request);
+      if (request.method === "OPTIONS" || pathname === "/api/health") return await handleRequest(request, env);
       configureServerEnvironment(env);
       assertServerEnvironment();
       // One DB client per request (Workers cannot share sockets across requests).
