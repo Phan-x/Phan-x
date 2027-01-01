@@ -61,6 +61,7 @@ const dbScope = new AsyncLocalStorage<DbScope>();
 function openClient(url: string): { client: PgClient; db: Db } {
   const client = postgres(url, {
     prepare: false, // Supabase transaction pooler (PgBouncer)
+    fetch_types: false, // يلغي استعلاماً إضافياً عند كل اتصال (توصية Hyperdrive)
     max: 3,
     idle_timeout: 20,
     connect_timeout: 10,
@@ -2744,6 +2745,11 @@ export async function getFarmCatalog() {
 
 /** يضمن وجود صفوف حقول المحاصيل والمخزون للمستخدم */
 async function ensureUserCropRows(tx: any, userId: number) {
+  // قراءة واحدة في الحالة المعتادة بدل 10 عمليات INSERT مع كل طلب
+  const have = rowsOf(await tx.execute(sql`SELECT
+    (SELECT COUNT(*) FROM farm_crop_fields WHERE "userId" = ${userId})::int AS f,
+    (SELECT COUNT(*) FROM farm_crop_stock WHERE "userId" = ${userId})::int AS s`))[0];
+  if (Number(have?.f) >= CROP_TYPES.length && Number(have?.s) >= CROP_TYPES.length) return;
   for (const cropType of CROP_TYPES) {
     await tx.execute(sql`INSERT INTO farm_crop_fields ("userId", "cropType") VALUES (${userId}, ${cropType}) ON CONFLICT ("userId", "cropType") DO NOTHING`);
     await tx.execute(sql`INSERT INTO farm_crop_stock ("userId", "cropType", quantity) VALUES (${userId}, ${cropType}, 0) ON CONFLICT ("userId", "cropType") DO NOTHING`);
@@ -2815,17 +2821,20 @@ async function syncUserPlots(tx: any, userId: number, now: Date) {
 }
 
 /**
- * ينشئ المنتج المستحق: حلّ موعده والحيوان ما زال مطعَماً (خلال 10 ساعات من آخر إطعام).
- * يُحتسب حتى لو لم يفتح اللاعب المزرعة إلا لاحقاً.
+ * ينشئ المنتجات المستحقة دفعة واحدة: حلّ موعدها والحيوان ما زال مطعَماً.
+ * الفهرس الفريد الجزئي farm_one_pending_product_per_animal يمنع منتجين معلّقين لنفس الحيوان.
  */
-async function createDueProduction(tx: any, animal: typeof farmAnimals.$inferSelect, now: Date) {
-  const lastFed = animal.lastFedAt ? new Date(animal.lastFedAt).getTime() : 0;
-  const dueAt = animal.nextProductionAt.getTime();
-  if (!lastFed || dueAt > now.getTime() || dueAt > lastFed + FEED_CYCLE_MS) return;
-  const pending = await tx.select({ id: farmProductions.id }).from(farmProductions).where(and(eq(farmProductions.animalId, animal.id), sql`${farmProductions.collectedAt} IS NULL`)).limit(1);
-  if (pending.length) return;
-  const amount = multiplyDecimalsTo8(animal.purchasePrice, animal.dailyRate);
-  await tx.insert(farmProductions).values({ userId: animal.userId, animalId: animal.id, productType: animal.productType, productName: animal.productName, amount, producedAt: now }).onConflictDoNothing();
+async function createDueProductions(tx: any, animals: (typeof farmAnimals.$inferSelect)[], now: Date) {
+  const due = animals.filter((a) => {
+    const lastFed = a.lastFedAt ? new Date(a.lastFedAt).getTime() : 0;
+    const dueAt = a.nextProductionAt.getTime();
+    return !!lastFed && dueAt <= now.getTime() && dueAt <= lastFed + FEED_CYCLE_MS;
+  });
+  if (!due.length) return;
+  await tx.insert(farmProductions).values(due.map((a) => ({
+    userId: a.userId, animalId: a.id, productType: a.productType, productName: a.productName,
+    amount: multiplyDecimalsTo8(a.purchasePrice, a.dailyRate), producedAt: now,
+  }))).onConflictDoNothing();
 }
 
 export async function getFarmState(userId: number) {
@@ -2837,7 +2846,7 @@ export async function getFarmState(userId: number) {
     await ensureUserCropRows(tx, userId);
     await ensureUserPlots(tx, userId);
     const owned = await tx.select().from(farmAnimals).where(and(eq(farmAnimals.userId, userId), eq(farmAnimals.active, true)));
-    for (const animal of owned) await createDueProduction(tx, animal, now);
+    await createDueProductions(tx, owned, now);
   });
   const plotsView = await db.transaction((tx) => syncUserPlots(tx, userId, now));
   const [catalog, animals, productions, balances, cropStock, cropFields] = await Promise.all([
@@ -3000,7 +3009,7 @@ export async function feedFarmAnimal(userId: number, animalId: number, cropType:
     const lastFed = animal.lastFedAt ? new Date(animal.lastFedAt).getTime() : 0;
     const stopped = !lastFed || now.getTime() - lastFed >= FEED_CYCLE_MS;
     // احفظ أي منتج استحق قبل التوقف، ثم ابدأ 24 ساعة كاملة إن كان الإنتاج متوقفاً
-    await createDueProduction(tx, animal, now);
+    await createDueProductions(tx, [animal], now);
     await tx.update(farmAnimals).set({ lastFedAt: now, ...(stopped ? { nextProductionAt: new Date(now.getTime() + FARM_CYCLE_MS) } : {}) }).where(eq(farmAnimals.id, animal.id));
     return {
       success: true,
