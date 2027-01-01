@@ -2574,8 +2574,8 @@ export async function rejectWithdrawal(
 const FARM_CURRENCY = "COIN"; // عملات المزرعة: داخل اللعبة فقط، غير قابلة للسحب
 export const COINS_PER_USDT = 100n; // سعر ثابت: 1 USDT = 100 عملة مزرعة
 const FARM_CYCLE_MS = 24 * 60 * 60 * 1000;
-/** دورة الإطعام: 10 ساعات */
-const FEED_CYCLE_MS = 10 * 60 * 60 * 1000;
+/** دورة الإطعام = دورة الإنتاج (24 ساعة) */
+const FEED_CYCLE_MS = FARM_CYCLE_MS; // إطعام واحد يكفي دورة إنتاج كاملة
 /** دورة نمو المحاصيل: 10 ساعات */
 const CROP_GROW_MS = 10 * 60 * 60 * 1000;
 /** كمية المحصول عند الحصاد */
@@ -2859,9 +2859,8 @@ export async function getFarmState(userId: number) {
   ]);
   const animalsView = animals.map((a) => {
     const lastFed = a.lastFedAt ? new Date(a.lastFedAt).getTime() : 0;
-    const elapsed = lastFed > 0 ? now.getTime() - lastFed : Number.POSITIVE_INFINITY;
-    // جائع: مرّت 10 ساعات دون إطعام → الإنتاج متوقف حتى يُطعم
-    const needsFeed = elapsed >= FEED_CYCLE_MS;
+    // جائع: استُلم منتجه (أو حيوان جديد) ولم يُطعم بعد
+    const needsFeed = !lastFed;
     const feedDeadline = lastFed ? new Date(lastFed + FEED_CYCLE_MS).toISOString() : null;
     const feedRemainingMs = lastFed ? Math.max(0, lastFed + FEED_CYCLE_MS - now.getTime()) : 0;
     return {
@@ -3003,14 +3002,14 @@ export async function feedFarmAnimal(userId: number, animalId: number, cropType:
     if (!stock || stock.quantity < FEED_COST) {
       throw new TRPCError({ code: "BAD_REQUEST", message: `لا يوجد ${CROP_NAMES[cropType] ?? cropType} كافٍ في المخزن. ازرع واحصد أولاً.` });
     }
+    // الحيوان يجوع فقط بعد استلام منتجه (lastFedAt = NULL)
+    if (animal.lastFedAt) throw new TRPCError({ code: "BAD_REQUEST", message: "الحيوان ليس جائعاً بعد" });
+    const pending = await tx.select({ id: farmProductions.id }).from(farmProductions).where(and(eq(farmProductions.animalId, animal.id), sql`${farmProductions.collectedAt} IS NULL`)).limit(1);
+    if (pending.length) throw new TRPCError({ code: "BAD_REQUEST", message: "استلم المنتج أولاً" });
     await tx.update(farmCropStock).set({ quantity: sql`${farmCropStock.quantity} - ${FEED_COST}` }).where(and(eq(farmCropStock.id, stock.id), gte(farmCropStock.quantity, FEED_COST)));
     await recordMissionAction(tx, userId, "feed");
     const now = new Date();
-    const lastFed = animal.lastFedAt ? new Date(animal.lastFedAt).getTime() : 0;
-    const stopped = !lastFed || now.getTime() - lastFed >= FEED_CYCLE_MS;
-    // احفظ أي منتج استحق قبل التوقف، ثم ابدأ 24 ساعة كاملة إن كان الإنتاج متوقفاً
-    await createDueProductions(tx, [animal], now);
-    await tx.update(farmAnimals).set({ lastFedAt: now, ...(stopped ? { nextProductionAt: new Date(now.getTime() + FARM_CYCLE_MS) } : {}) }).where(eq(farmAnimals.id, animal.id));
+    await tx.update(farmAnimals).set({ lastFedAt: now, nextProductionAt: new Date(now.getTime() + FARM_CYCLE_MS) }).where(eq(farmAnimals.id, animal.id));
     return {
       success: true,
       animalId: animal.id,
@@ -3035,7 +3034,8 @@ export async function collectFarmProduction(userId: number, productionId: number
     if (!claimed.length) throw new TRPCError({ code: "BAD_REQUEST", message: "تم جمع هذا المنتج مسبقاً" });
     const animal = (await tx.select().from(farmAnimals).where(and(eq(farmAnimals.id, production.animalId), eq(farmAnimals.userId, userId))).limit(1))[0];
     if (!animal) throw new TRPCError({ code: "BAD_REQUEST", message: "الحيوان المرتبط بهذا المنتج غير موجود" });
-    await tx.update(farmAnimals).set({ nextProductionAt: new Date(now.getTime() + FARM_CYCLE_MS) }).where(eq(farmAnimals.id, animal.id));
+    // استلام المنتج يجعل الحيوان جائعاً؛ الإنتاج التالي يبدأ عند إطعامه
+    await tx.update(farmAnimals).set({ lastFedAt: null }).where(eq(farmAnimals.id, animal.id));
     // الجمع يضيف المنتج إلى المخزن فقط — لا تُضاف عملات حتى يبيع المستخدم المنتج من المخزن
     return { success: true, amount: production.amount, productName: production.productName, productType: production.productType, animalName: animal.displayName };
   });
