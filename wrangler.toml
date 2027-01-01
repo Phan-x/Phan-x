@@ -18,3 +18,13 @@ API_ALLOWED_ORIGINS = "https://cwaax.vfshj.workers.dev"
 
 [triggers]
 crons = []
+
+[[ratelimits]]
+name = "AUTH_LIMITER"
+namespace_id = "1001"
+simple = { limit = 10, period = 60 }
+
+[[ratelimits]]
+name = "API_LIMITER"
+namespace_id = "1002"
+simple = { limit = 180, period = 60 }
