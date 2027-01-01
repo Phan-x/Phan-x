@@ -1,3 +1,4 @@
+import { nextFarmRefetch } from "@/lib/farm-refetch";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Animated, Easing, Image, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useRouter } from "expo-router";
@@ -202,7 +203,8 @@ export default function FarmScreen() {
   // مؤقت حي كل ثانية لعرض عدادات الإطعام بدقة
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
 
-  const state = trpc.farm.state.useQuery(undefined, { enabled: !!user, refetchInterval: 8000, refetchOnWindowFocus: true });
+  const screenFocused = useIsFocused();
+  const state = trpc.farm.state.useQuery(undefined, { subscribed: screenFocused, enabled: !!user, refetchInterval: (q) => nextFarmRefetch(q.state.data), refetchOnWindowFocus: true });
   const lastPos = useRef({ x: 400, y: 400 });
   const collect = trpc.farm.collect.useMutation({
     onSuccess: async (r: any) => {
@@ -342,7 +344,7 @@ export default function FarmScreen() {
   const coins = Number(state.data?.wallet ?? 0);
   const usdtBal = Number(state.data?.usdt ?? 0);
   const collected = productions.length - pending.length;
-  const missions = trpc.farm.missions.useQuery(undefined, { enabled: !!user, refetchInterval: 8000, refetchOnWindowFocus: true });
+  const missions = trpc.farm.missions.useQuery(undefined, { subscribed: screenFocused, enabled: !!user, refetchInterval: 60_000, refetchOnWindowFocus: true });
   useEffect(() => { if (tasksOpen) missions.refetch(); }, [tasksOpen]);
   const claim = trpc.farm.claimMission.useMutation({
     onSuccess: (r) => showToast(`تمت إضافة ${r.amount} عملة مزرعة`, "success", { emoji: "🪙" }),
