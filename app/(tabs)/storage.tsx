@@ -1,3 +1,5 @@
+import { nextFarmRefetch } from "@/lib/farm-refetch";
+import { useIsFocused } from "@react-navigation/native";
 /**
  * المخزن (إعادة تصميم كاملة بعناصر مقصوصة من التصميم المرجعي: assets/farm/storage).
  *
@@ -94,8 +96,9 @@ export default function FarmStorage() {
   useWebLock();
 
   const utils = trpc.useUtils();
-  const state = trpc.farm.state.useQuery(undefined, { enabled: !!user, refetchInterval: 15000, refetchOnWindowFocus: true });
-  const balances = trpc.wallet.balances.useQuery(undefined, { enabled: !!user, refetchInterval: 30000 });
+  const screenFocused = useIsFocused();
+  const state = trpc.farm.state.useQuery(undefined, { subscribed: screenFocused, enabled: !!user, refetchInterval: (q) => nextFarmRefetch(q.state.data), refetchOnWindowFocus: true });
+  const balances = trpc.wallet.balances.useQuery(undefined, { subscribed: screenFocused, enabled: !!user, refetchInterval: 120_000 });
   const sell = trpc.farm.sell.useMutation({
     onSuccess: async () => {
       await Promise.all([utils.farm.state.invalidate(), utils.wallet.balances.invalidate(), utils.wallet.transactions.invalidate()]);
